@@ -1,0 +1,39 @@
+cmake_minimum_required(VERSION 3.21)
+project(terminaali VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+find_package(Qt6 6.4 REQUIRED COMPONENTS Gui Qml Quick)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(VTERM REQUIRED IMPORTED_TARGET vterm>=0.3)
+qt_standard_project_setup()
+
+qt_add_executable(terminaali
+    src/main.cpp
+    src/ptyprocess.h src/ptyprocess.cpp
+    src/terminalview.h src/terminalview.cpp
+)
+target_include_directories(terminaali PRIVATE src)
+
+set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+
+qt_add_qml_module(terminaali
+    URI Terminaali
+    VERSION 1.0
+    QML_FILES
+        qml/Main.qml
+        qml/Theme.qml
+        qml/Cookie.qml
+)
+
+# The app icon, built in for the window icon (also installed to the icon theme below)
+qt_add_resources(terminaali "terminaali_icon" PREFIX "/" FILES data/terminaali.svg)
+
+target_compile_definitions(terminaali PRIVATE PROJECT_VERSION_STRING="${PROJECT_VERSION}")
+target_link_libraries(terminaali PRIVATE Qt6::Gui Qt6::Qml Qt6::Quick PkgConfig::VTERM util)
+
+include(GNUInstallDirs)
+install(TARGETS terminaali RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES terminaali.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES data/terminaali.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)

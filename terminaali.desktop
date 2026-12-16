@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Terminaali
+GenericName=Terminal
+Comment=Use the command line
+Exec=terminaali
+Icon=terminaali
+Terminal=false
+StartupWMClass=terminaali
+Categories=System;TerminalEmulator;Qt;
+Keywords=shell;prompt;command;commandline;cmd;console;
