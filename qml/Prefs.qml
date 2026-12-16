@@ -24,6 +24,9 @@ QtObject {
     // Shell and tabs
     property string shell: Config.value("shell", "")                       // "" = your login shell
     property string newTabDir: Config.value("newTabDir", "current")        // "current" | "home"
+    property bool hideTabBar: Config.value("hideTabBar", false)            // while there's one tab
+    // Windows (read at start-up)
+    property bool singleInstance: Config.value("singleInstance", true)
     // Alerts
     property bool confirmClose: Config.value("confirmClose", true)
     property bool notifyDone: Config.value("notifyDone", true)
@@ -32,7 +35,8 @@ QtObject {
     // Drawing (read at start-up)
     property string renderer: Config.value("renderer", "gpu")              // "gpu" | "software"
     property string startedWith: ""
-    Component.onCompleted: startedWith = renderer
+    property bool startedSingle: true
+    Component.onCompleted: { startedWith = renderer; startedSingle = singleInstance }
 
     onColorsChanged: Config.setValue("colors", colors)
     onAnsiFollowChanged: Config.setValue("ansiFollow", ansiFollow)
@@ -46,6 +50,8 @@ QtObject {
     onWheelLinesChanged: Config.setValue("wheelLines", wheelLines)
     onShellChanged: Config.setValue("shell", shell)
     onNewTabDirChanged: Config.setValue("newTabDir", newTabDir)
+    onHideTabBarChanged: Config.setValue("hideTabBar", hideTabBar)
+    onSingleInstanceChanged: Config.setValue("singleInstance", singleInstance)
     onConfirmCloseChanged: Config.setValue("confirmClose", confirmClose)
     onNotifyDoneChanged: Config.setValue("notifyDone", notifyDone)
     onNotifyAfterChanged: Config.setValue("notifyAfter", notifyAfter)
@@ -77,7 +83,7 @@ QtObject {
         fontFamily = ""; fontSize = 11.5; lineHeight = 1.0
         cursorStyle = 0; cursorBlink = true
         scrollback = 10000; wheelLines = 5
-        shell = ""; newTabDir = "current"
+        shell = ""; newTabDir = "current"; hideTabBar = false; singleInstance = true
         confirmClose = true; notifyDone = true; notifyAfter = 10; bellFlash = true
         renderer = "gpu"
     }

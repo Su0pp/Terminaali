@@ -10,19 +10,99 @@
 
 #include "colorscheme.h"
 #include "config.h"
+#include "instance.h"
+
+// --help and --version answer without opening a window, so they also work over SSH
+static bool onlyAskingForInfo(int argc, char *argv[])
+{
+    for (int i = 1; i < argc; ++i) {
+        const QByteArray a(argv[i]);
+        if (a == "-e")
+            return false; // the rest belongs to the command
+        if (a == "-h" || a == "--help" || a == "-?" || a == "-v" || a == "--version")
+            return true;
+    }
+    return false;
+}
+
+// The folder and command a launch asks for, read straight from argv so a second launch
+// can hand them to the running Terminaali before starting any GUI.
+struct Request
+{
+    QString directory;
+    QStringList command; // after -e
+    bool newProcess = false;
+};
+
+static Request readRequest(int argc, char *argv[])
+{
+    Request r;
+    for (int i = 1; i < argc; ++i) {
+        const QString a = QString::fromLocal8Bit(argv[i]);
+        if (a == QLatin1String("-e")) {
+            for (int j = i + 1; j < argc; ++j)
+                r.command << QString::fromLocal8Bit(argv[j]);
+            break;
+        }
+        if ((a == QLatin1String("-d") || a == QLatin1String("--working-directory")) && i + 1 < argc)
+            r.directory = QString::fromLocal8Bit(argv[++i]);
+        else if (a.startsWith(QLatin1String("--working-directory=")))
+            r.directory = a.mid(20);
+        else if (a == QLatin1String("--new-process"))
+            r.newProcess = true;
+    }
+    if (r.directory.isEmpty()) {
+        // Launched from another terminal or a file manager: start where we were started.
+        // Launched from the desktop (cwd is /): start at home.
+        const QString cwd = QDir::currentPath();
+        r.directory = (cwd == QStringLiteral("/")) ? QDir::homePath() : cwd;
+    }
+    r.directory = QDir(r.directory).absolutePath();
+    return r;
+}
+
+static void addOptions(QCommandLineParser &parser)
+{
+    parser.setApplicationDescription(QStringLiteral("A Tokyo Night terminal"));
+    parser.addHelpOption();
+    parser.addVersionOption();
+    parser.addOption(QCommandLineOption({QStringLiteral("d"), QStringLiteral("working-directory")},
+                                        QStringLiteral("Start in <dir>."), QStringLiteral("dir")));
+    parser.addOption(QCommandLineOption(QStringLiteral("e"),
+                                        QStringLiteral("Run <command...> instead of the shell.")));
+    parser.addOption(QCommandLineOption(QStringLiteral("new-process"),
+                                        QStringLiteral("Open in a process of its own, not in the running Terminaali.")));
+}
 
 int main(int argc, char *argv[])
 {
+    if (onlyAskingForInfo(argc, argv)) {
+        QCoreApplication app(argc, argv);
+        app.setApplicationName(QStringLiteral("terminaali"));
+        app.setApplicationVersion(QStringLiteral(PROJECT_VERSION_STRING));
+        QCommandLineParser parser;
+        addOptions(parser);
+        parser.process(app); // prints and exits
+        return 0;
+    }
+
+    const Request request = readRequest(argc, argv);
+    const QSettings prefs(QStringLiteral("terminaali"), QStringLiteral("terminaali"));
+
+    // One process for all windows: if a Terminaali is running, it opens the window.
+    const bool single = prefs.value(QStringLiteral("singleInstance"), true).toBool()
+                        && !request.newProcess && qEnvironmentVariableIsEmpty("TERMINAALI_SNAPSHOT");
+    if (single && Instance::forward(request.directory, request.command))
+        return 0;
+
     // See-through backgrounds (Settings → Background opacity) need an alpha channel
     QQuickWindow::setDefaultAlphaBuffer(true);
     // Settings → Drawing: the CPU renderer skips loading the GPU driver, which saves about
     // 100 MB; a terminal redraws rarely, so it costs little. (QT_QUICK_BACKEND still wins.)
-    {
-        const QSettings prefs(QStringLiteral("terminaali"), QStringLiteral("terminaali"));
-        if (prefs.value(QStringLiteral("renderer")).toString() == QLatin1String("software")
-            && qEnvironmentVariableIsEmpty("QT_QUICK_BACKEND"))
-            QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
-    }
+    if (prefs.value(QStringLiteral("renderer")).toString() == QLatin1String("software")
+        && qEnvironmentVariableIsEmpty("QT_QUICK_BACKEND"))
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+
     QGuiApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("terminaali"));
     app.setApplicationDisplayName(QStringLiteral("Terminaali"));
@@ -32,64 +112,56 @@ int main(int argc, char *argv[])
     app.setWindowIcon(QIcon::fromTheme(QStringLiteral("terminaali"),
                                        QIcon(QStringLiteral(":/data/terminaali.svg"))));
 
-    // Everything after -e is the command to run instead of the shell.
-    QStringList args = app.arguments();
-    QStringList command;
-    if (const int i = args.indexOf(QStringLiteral("-e")); i > 0) {
-        command = args.mid(i + 1);
-        args = args.mid(0, i);
+    // Check the options properly (unknown ones get a message)
+    {
+        QStringList args = app.arguments();
+        if (const int i = args.indexOf(QStringLiteral("-e")); i > 0)
+            args = args.mid(0, i);
+        QCommandLineParser parser;
+        addOptions(parser);
+        parser.process(args);
     }
 
-    QCommandLineParser parser;
-    parser.setApplicationDescription(QStringLiteral("A Tokyo Night terminal"));
-    parser.addHelpOption();
-    parser.addVersionOption();
-    QCommandLineOption workDir({QStringLiteral("d"), QStringLiteral("working-directory")},
-                               QStringLiteral("Start in <dir>."), QStringLiteral("dir"));
-    parser.addOption(workDir);
-    parser.addOption(QCommandLineOption(QStringLiteral("e"),
-                                       QStringLiteral("Run <command...> instead of the shell.")));
-    parser.process(args);
-
-    QString dir = parser.value(workDir);
-    if (dir.isEmpty()) {
-        // Launched from another terminal or a file manager: start where we were started.
-        // Launched from the desktop (cwd is / or home): start at home.
-        const QString cwd = QDir::currentPath();
-        dir = (cwd == QStringLiteral("/")) ? QDir::homePath() : cwd;
-    }
+    // Later launches talk to this one
+    Instance instance;
+    if (single)
+        instance.listen();
 
     // Shared with the theme and settings; their own module so Theme.qml needn't import Terminaali
     ColorScheme scheme; // wallpaper colours, the same engine as Kansio, Kuva, Mittari and Muistio
     Config config;
     qmlRegisterSingletonInstance("TerminaaliCore", 1, 0, "ColorScheme", &scheme);
     qmlRegisterSingletonInstance("TerminaaliCore", 1, 0, "Config", &config);
+    qmlRegisterSingletonInstance("TerminaaliCore", 1, 0, "Instance", &instance);
 
     QQmlApplicationEngine engine;
     // Interface files live inside the binary; make sure Qt looks there once installed.
     engine.addImportPath(QStringLiteral("qrc:/"));
     engine.setInitialProperties({
-        {QStringLiteral("startProgram"), command.value(0)},
-        {QStringLiteral("startArguments"), command.mid(1)},
-        {QStringLiteral("startDirectory"), QDir(dir).absolutePath()},
+        {QStringLiteral("startProgram"), request.command.value(0)},
+        {QStringLiteral("startArguments"), request.command.mid(1)},
+        {QStringLiteral("startDirectory"), request.directory},
         {QStringLiteral("homeDirectory"), QDir::homePath()},
     });
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
                      [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
 #if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
-    engine.loadFromModule("Terminaali", "Main");
+    engine.loadFromModule("Terminaali", "App");
 #else
-    engine.load(QUrl(QStringLiteral("qrc:/Terminaali/qml/Main.qml")));
+    engine.load(QUrl(QStringLiteral("qrc:/Terminaali/qml/App.qml")));
 #endif
 
-    // For testing: TERMINAALI_SNAPSHOT=file.png saves a picture of the window and quits.
+    // For testing: TERMINAALI_SNAPSHOT=file.png saves a picture of the first window and quits.
     const QString snapshot = qEnvironmentVariable("TERMINAALI_SNAPSHOT");
-    if (!snapshot.isEmpty() && !engine.rootObjects().isEmpty()) {
-        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+    if (!snapshot.isEmpty()) {
         const int delay = qEnvironmentVariableIntValue("TERMINAALI_SNAPSHOT_DELAY");
-        QTimer::singleShot(delay > 0 ? delay : 2500, window, [window, snapshot] {
-            window->grabWindow().save(snapshot);
-            QCoreApplication::exit(0); // not quit(): that would ask the window, which may say no
+        QTimer::singleShot(delay > 0 ? delay : 2500, &app, [snapshot] {
+            for (QWindow *w : QGuiApplication::topLevelWindows())
+                if (auto *qw = qobject_cast<QQuickWindow *>(w); qw && qw->isVisible()) {
+                    qw->grabWindow().save(snapshot);
+                    break;
+                }
+            QCoreApplication::exit(0); // not quit(): that would ask the windows, which may say no
         });
     }
     return app.exec();

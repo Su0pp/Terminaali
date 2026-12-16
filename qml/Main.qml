@@ -16,6 +16,7 @@ Window {
         return l.length > 0 && l !== "Terminaali" ? l + " — Terminaali" : "Terminaali"
     }
 
+    property var app: null           // App.qml: opens windows, hands out ids
     property string startProgram: ""
     property var startArguments: []
     property string startDirectory: ""
@@ -29,7 +30,6 @@ Window {
     // zoomedOf: tab id -> showing only the focused pane
     // sessions: session uid -> Session item (all live in `panes`, placed by layout())
     ListModel { id: tabs }
-    property int nextId: 1
     property int currentTab: -1
     property var trees: ({})
     property var focusOf: ({})
@@ -104,7 +104,7 @@ Window {
     }
 
     function makeSession(directory, program, args) {
-        const uid = nextId++
+        const uid = app.allocId()
         if (!program) {
             const sh = Prefs.shellCommand()
             program = sh.program
@@ -124,7 +124,7 @@ Window {
     function newTab(directory, program, args) {
         if (!directory) directory = focusedDirectory()
         const uid = makeSession(directory, program, args)
-        const tabId = nextId++
+        const tabId = app.allocId()
         trees[tabId] = { leaf: uid }
         focusOf[tabId] = uid
         const at = indexOfTab(currentTab)
@@ -191,7 +191,7 @@ Window {
     function removeTab(tabId) {
         const i = indexOfTab(tabId)
         if (i < 0) return
-        if (tabs.count === 1) { quitting = true; Qt.quit(); return }
+        if (tabs.count === 1) { closeWindow(); return }
         if (tabId === currentTab)
             currentTab = tabs.get(i + 1 < tabs.count ? i + 1 : i - 1).uid
         tabs.remove(i)
@@ -239,14 +239,26 @@ Window {
                          "Close tabs", doIt)
     }
 
+    // Close this window for good (its shells are hung up as it goes)
+    function closeWindow() {
+        quitting = true
+        window.close()
+    }
+
     onClosing: (close) => {
-        if (quitting) return
-        let busy = []
-        for (const u in sessions) busy = busy.concat(runningIn([sessions[u]]))
-        if (busy.length === 0) return
-        close.accepted = false
-        confirm.ask("Quit Terminaali?", describe(busy) + ". Quitting stops "
-                    + (busy.length === 1 ? "it." : "them."), "Quit", () => { quitting = true; Qt.quit() })
+        if (!quitting) {
+            let busy = []
+            for (const u in sessions) busy = busy.concat(runningIn([sessions[u]]))
+            if (busy.length > 0) {
+                close.accepted = false
+                confirm.ask("Close this window?", describe(busy) + " in it. Closing the window stops "
+                            + (busy.length === 1 ? "it." : "them."), "Close window", () => closeWindow())
+                return
+            }
+        }
+        // Gone for good: destroying the window hangs up its shells and frees its memory
+        quitting = true
+        Qt.callLater(window.destroy)
     }
 
     function selectTab(i) {
@@ -362,7 +374,7 @@ Window {
         const src = tabOf(uid)
         if (src < 0 || sessionsIn(src).length < 2) return
         detachPane(uid)
-        const tabId = nextId++
+        const tabId = app.allocId()
         trees[tabId] = { leaf: uid }
         focusOf[tabId] = uid
         tabs.insert(indexOfTab(src) + 1, { uid: tabId, customTitle: "" })
@@ -496,7 +508,14 @@ Window {
     Item {
         id: header
         anchors { left: parent.left; right: parent.right; top: parent.top }
-        height: 46
+        // Settings → hide the tab bar while there's only one tab (it comes back while a
+        // pane is being dragged, so it can still be dropped into a new tab)
+        readonly property bool hidden: Prefs.hideTabBar && tabs.count <= 1 && window.draggingPane < 0
+        height: hidden ? 0 : 46
+        opacity: hidden ? 0 : 1
+        clip: true
+        Behavior on height { NumberAnimation { duration: Theme.medium; easing.type: Easing.OutCubic } }
+        Behavior on opacity { NumberAnimation { duration: Theme.fast } }
 
         Item {
             id: badge
@@ -570,7 +589,7 @@ Window {
 
     Item {
         id: panes
-        anchors { fill: parent; topMargin: header.height; leftMargin: 8; rightMargin: 8; bottomMargin: 8 }
+        anchors { fill: parent; topMargin: Math.max(8, header.height); leftMargin: 8; rightMargin: 8; bottomMargin: 8 }
         onWidthChanged: window.layout()
         onHeightChanged: window.layout()
 
@@ -766,13 +785,15 @@ Window {
     // ---------------------------------------------------------------- settings
 
     // The colour engine follows the setting and the screen the window is on
-    Binding { target: ColorScheme; property: "mode"; value: Prefs.colors }
-    Binding { target: ColorScheme; property: "screenName"; value: window.screen ? window.screen.name : "" }
+    // The colour engine follows the screen of whichever window you're using
+    function claimScreen() { if (window.active && window.screen) ColorScheme.screenName = window.screen.name }
+    onActiveChanged: claimScreen()
+    onScreenChanged: claimScreen()
 
     // The settings page only exists while it's open, so it costs nothing the rest of the time
     Loader {
         id: settingsLoader
-        anchors { fill: parent; topMargin: header.height; leftMargin: 8; rightMargin: 8; bottomMargin: 8 }
+        anchors { fill: parent; topMargin: Math.max(8, header.height); leftMargin: 8; rightMargin: 8; bottomMargin: 8 }
         z: 50
         active: false
         sourceComponent: Component {
@@ -809,6 +830,7 @@ Window {
     ContextMenu {
         id: contextMenu
         onNewTabRequested: window.newTab()
+        onNewWindowRequested: window.app.openWindow(window.focusedDirectory())
         onSplitRequested: (dir) => { window.focusPane(paneUid); window.split(dir) }
         onClosePaneRequested: window.requestClosePane(paneUid)
         onMoveToNewTabRequested: window.paneToNewTab(paneUid)
@@ -833,6 +855,7 @@ Window {
     // ---------------------------------------------------------------- keyboard
 
     Shortcut { sequence: "Ctrl+Shift+T"; onActivated: window.newTab() }
+    Shortcut { sequence: "Ctrl+Shift+N"; onActivated: window.app.openWindow(window.focusedDirectory()) }
     Shortcut { sequence: "Ctrl+Shift+W"; onActivated: if (window.focusedSession) window.requestClosePane(window.focusedSession.uid) }
     Shortcut { sequence: "Ctrl+Shift+Q"; onActivated: window.requestCloseTab(window.currentTab) }
     Shortcut { sequence: "Ctrl+Shift+E"; onActivated: window.split("h") }

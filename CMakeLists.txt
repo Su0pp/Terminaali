@@ -1,10 +1,10 @@
 cmake_minimum_required(VERSION 3.21)
-project(terminaali VERSION 0.5.1 LANGUAGES CXX)
+project(terminaali VERSION 0.6.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 6.4 REQUIRED COMPONENTS Gui Qml Quick)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Gui Qml Quick Network)
 find_package(Qt6 6.4 QUIET COMPONENTS DBus) # for desktop notifications; optional
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(VTERM REQUIRED IMPORTED_TARGET vterm>=0.3)
@@ -17,6 +17,7 @@ qt_add_executable(terminaali
     src/notifier.h src/notifier.cpp
     src/colorscheme.h src/colorscheme.cpp
     src/config.h src/config.cpp
+    src/instance.h src/instance.cpp
 )
 target_include_directories(terminaali PRIVATE src)
 
@@ -26,6 +27,7 @@ qt_add_qml_module(terminaali
     URI Terminaali
     VERSION 1.0
     QML_FILES
+        qml/App.qml
         qml/Main.qml
         qml/Theme.qml
         qml/Cookie.qml
@@ -53,7 +55,7 @@ if(Qt6DBus_FOUND)
 else()
     message(STATUS "Qt6 DBus not found: building without desktop notifications")
 endif()
-target_link_libraries(terminaali PRIVATE Qt6::Gui Qt6::Qml Qt6::Quick PkgConfig::VTERM util)
+target_link_libraries(terminaali PRIVATE Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Network PkgConfig::VTERM util)
 
 include(GNUInstallDirs)
 install(TARGETS terminaali RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

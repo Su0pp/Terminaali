@@ -282,7 +282,7 @@ Rectangle {
             }
 
             Group {
-                title: "Shell and tabs"
+                title: "Shell, tabs and windows"
                 Row_ {
                     title: "Shell"
                     subtitle: "For new tabs and panes. Empty means your login shell (" + Config.userShell() + "). Arguments are fine, like “fish -l”."
@@ -310,6 +310,18 @@ Rectangle {
                             }
                         }
                     }
+                }
+                Row_ {
+                    title: "Hide the tab bar with one tab"
+                    subtitle: "It comes back when you open a second tab. Settings stay on Ctrl+, and the right-click menu."
+                    Switch { checked: Prefs.hideTabBar; onToggled: Prefs.hideTabBar = !Prefs.hideTabBar }
+                }
+                Row_ {
+                    title: "One process for all windows"
+                    subtitle: (Prefs.singleInstance !== Prefs.startedSingle ? "Takes effect when you restart Terminaali. " : "")
+                              + "New windows open in the running Terminaali, so each costs a few MB instead of a whole process. "
+                              + "terminaali --new-process still starts a separate one."
+                    Switch { checked: Prefs.singleInstance; onToggled: Prefs.singleInstance = !Prefs.singleInstance }
                 }
                 Row_ {
                     title: "New tabs and panes start in"

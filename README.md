@@ -1,112 +1,270 @@
-# Terminaali
+<p align="center">
+  <img src="data/terminaali.svg" width="96" alt="Terminaali icon">
+</p>
 
-A terminal for Linux in Tokyo Night with Material 3 Expressive shapes.
-Sibling of Kansio, Kuva, Mittari and Muistio. C++ / Qt 6 / QML, with libvterm
-handling the escape sequences.
+<h1 align="center">Terminaali</h1>
 
-## Build
+<p align="center">
+  A terminal emulator for Linux with tabs, split panes and Material 3 Expressive shapes,
+  in Tokyo Night colours or colours taken from your wallpaper.
+</p>
 
-Needs Qt 6 (base, declarative, svg), libvterm 0.3+, CMake and a compiler.
-On Arch: `sudo pacman -S --needed qt6-base qt6-declarative qt6-svg libvterm cmake`
+<p align="center">
+  <img src="docs/screenshots/panes.png" alt="A tab split into three panes running yay, flatpak and fastfetch, next to a tab running btop">
+</p>
+
+Terminaali (Finnish for "terminal") is written in C++ and Qt 6 / QML. It uses
+[libvterm](https://www.leonerd.org.uk/code/libvterm/) to understand what programs send,
+and draws everything itself: rounded panes, pill-shaped tabs, a rounded cursor and
+selection, and Powerline and block characters that line up exactly.
+
+## Features
+
+**Terminal**
+- Truecolor and 256 colours, bold, italic, strikethrough, and single, double and curly underlines
+- Full-screen programs (vim, htop, btop, less, tmux), with mouse support where the program asks for it
+- Synchronized output, so programs like btop redraw without flicker
+- Bracketed paste, focus reporting, window titles set by the shell
+- Powerline separators and block elements drawn to fit the grid exactly
+- Ligatures, wide characters and font fallback for symbols and emoji
+
+**Scrollback, selection and search**
+- Scrollback of 1 000 to 100 000 lines, with smooth wheel and touchpad scrolling
+- Lines rewrap when the window is resized
+- Select by dragging, double-click for words, triple-click for lines; wrapped lines copy as one line
+- Middle-click pastes the selection, here and in other apps
+- Search the scrollback with match highlighting and a match count
+- Links are underlined on hover and open with Ctrl+click
+
+**Tabs and split panes**
+- Tabs you can drag to reorder, rename, and scroll through when there are many
+- Tabs show what's going on: a program running, new output, a bell, or a long command that finished
+- Split panes right or down, nest them, resize them by dragging, and zoom one to fill the tab
+- Move panes by dragging (onto another pane, onto a tab, or into a new tab), or swap them from the keyboard
+- New tabs and panes open in the current folder
+
+**Windows**
+- One process for all windows: launching Terminaali again opens a window in the running one,
+  so each extra window costs a few MB instead of a whole process
+- The tab bar can hide itself while a window has only one tab
+
+**Desktop integration**
+- Desktop notifications when a long command finishes in the background; click one to jump to that pane
+- Asks before closing a pane, tab or window that still has a program running
+- Marks the window urgent on a bell or a finished command, so your compositor can highlight it
+- See-through background, for compositors that blur behind windows (such as Hyprland)
+
+**Look and settings**
+- Tokyo Night colours, or colours taken from your wallpaper that update live when it changes
+- A settings page for colours, opacity, font, size, line height, cursor, scrolling, shell, alerts and more
+- Optional CPU drawing, which uses about 100 MB less memory by not loading the GPU driver
+
+<p align="center">
+  <img src="docs/screenshots/fastfetch.png" alt="fastfetch in a single Terminaali window">
+</p>
+
+## Requirements
+
+- Qt 6.4 or newer: Core, Gui, Network, Qml, Quick, Quick Controls 2, Quick Shapes
+- [libvterm](https://www.leonerd.org.uk/code/libvterm/) 0.3 or newer
+- CMake 3.21 or newer, pkg-config, and a C++17 compiler
+- Optional:
+  - Qt SVG, for the window icon
+  - Qt D-Bus, for desktop notifications
+  - [JetBrains Mono](https://www.jetbrains.com/lp/mono/) or JetBrainsMono Nerd Font, the default font; any monospace font works
+
+Terminaali is developed on CachyOS (Arch Linux) with Hyprland on Wayland, and also runs on X11.
+
+### Installing the dependencies
+
+**Arch Linux**
+```sh
+sudo pacman -S --needed base-devel cmake qt6-base qt6-declarative qt6-svg libvterm
+```
+
+**Fedora**
+```sh
+sudo dnf install cmake gcc-c++ qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtsvg-devel libvterm-devel
+```
+
+**Debian / Ubuntu** (24.04 or newer)
+```sh
+sudo apt install build-essential cmake pkg-config qt6-base-dev qt6-declarative-dev qt6-svg-dev libvterm-dev \
+  qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-templates \
+  qml6-module-qtquick-shapes qml6-module-qtquick-window qml6-module-qtqml-workerscript
+```
+
+## Building
 
 ```sh
-cmake -S . -B build && cmake --build build
+git clone https://github.com/Su0pp/Terminaali.git
+cd Terminaali
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
 ./build/terminaali
 ```
 
-Install (binary, desktop entry and icon): `sudo cmake --install build`
+### Installing
 
-Font: JetBrainsMono Nerd Font if you have it, then JetBrains Mono, then your
-system monospace font.
+```sh
+sudo cmake --install build
+```
 
-## Use
+This installs to `/usr/local` (add `-DCMAKE_INSTALL_PREFIX=/usr` when configuring to change that):
 
-- `terminaali` starts your shell (`$SHELL`) in the current folder, or in your home folder
-  when launched from the desktop
-- `terminaali -d DIR` starts in DIR
-- `terminaali -e htop` runs a program instead of the shell
-
-### Shortcuts and mouse
-
-| | |
+| File | Where |
 |---|---|
-| Ctrl+Shift+C / Ctrl+Shift+V | Copy / paste (also Shift+Insert) |
+| The program | `bin/terminaali` |
+| Desktop entry | `share/applications/terminaali.desktop` |
+| Icon | `share/icons/hicolor/scalable/apps/terminaali.svg` |
+
+If your app launcher doesn't show the icon straight away, refresh its icon cache:
+`sudo gtk-update-icon-cache -f /usr/local/share/icons/hicolor`. To uninstall, delete those
+three files.
+
+## Usage
+
+```
+terminaali [options] [-e command [arguments...]]
+```
+
+| Option | |
+|---|---|
+| `-d`, `--working-directory DIR` | Start in DIR |
+| `-e COMMAND ...` | Run a command instead of the shell; everything after `-e` belongs to it |
+| `--new-process` | Open in a process of its own instead of the running Terminaali |
+| `-h`, `--help` | Show help |
+| `-v`, `--version` | Show the version |
+
+Without options Terminaali starts your shell (`$SHELL`, or your login shell) in the
+current folder, or in your home folder when started from an app launcher.
+
+If Terminaali is already running, a new launch hands its folder and command to it and
+exits, and the running Terminaali opens the window. Everything then shares one process.
+The handover goes through a socket in `$XDG_RUNTIME_DIR`, one per display. This can be
+turned off in the settings.
+
+## Keyboard and mouse
+
+### Text
+
+| Keys | Action |
+|---|---|
+| Ctrl+Shift+C / Ctrl+Shift+V | Copy / paste (Shift+Insert pastes too) |
 | Ctrl+Shift+A | Select all |
-| Drag, double-click, triple-click | Select characters, words, lines (Shift+click extends) |
-| Middle-click | Paste the last selection |
-| Right-click | Menu: copy, paste, links, clear scrollback |
+| Ctrl+Shift+F | Search the scrollback (Enter: older match, Shift+Enter: newer, Esc: close) |
+| Ctrl+= / Ctrl+- / Ctrl+0 | Bigger / smaller / normal text (or Ctrl+wheel) |
+| Shift+PageUp / Shift+PageDown | Scroll back / forward a page |
+| Ctrl+Shift+Up / Down / Home / End | Scroll a line, or to the top or bottom |
+| Ctrl+, | Settings |
+
+| Mouse | Action |
+|---|---|
+| Drag, double-click, triple-click | Select characters, words, lines; Shift+click extends |
+| Middle-click | Paste the selection |
 | Ctrl+click | Open a link |
-| Wheel, Shift+PageUp/PageDown | Scroll back (Shift+wheel scrolls by pages) |
-| Ctrl+Shift+Up/Down/Home/End | Scroll a line, or to the top or bottom |
-| Ctrl+= / Ctrl+- / Ctrl+0 | Font size bigger / smaller / back to normal (or Ctrl+wheel) |
+| Right-click | Menu |
+| Shift + any of the above | Select text in programs that use the mouse (htop, vim) |
 
 ### Tabs
 
-| | |
+| Keys | Action |
 |---|---|
-| Ctrl+Shift+T, or the + button | New tab, in the same folder as the current one |
-| Ctrl+Shift+Q, middle-click, or × | Close tab |
+| Ctrl+Shift+N | New window |
+| Ctrl+Shift+T | New tab |
+| Ctrl+Shift+Q | Close tab |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab (also Ctrl+PageDown / Ctrl+PageUp) |
-| Alt+1 … Alt+8, Alt+9 | Go to tab 1–8, or the last tab |
-| Ctrl+Shift+PageUp / PageDown | Move the tab left / right (or drag it) |
-| Ctrl+Shift+R, or double-click | Rename the tab (empty name = automatic again) |
-| Wheel over the tabs | Scroll them when there are many |
+| Alt+1 … Alt+8, Alt+9 | Go to tab 1–8, or to the last tab |
+| Ctrl+Shift+PageUp / PageDown | Move the tab left / right |
+| Ctrl+Shift+R | Rename the tab (an empty name goes back to the automatic one) |
 
-A spinning cookie on a tab means a program is running in it; a cyan dot means new
-output in a background tab, a yellow dot means it rang the bell, and a green dot means a
-long command finished there. A number on the tab is how many panes it's split into.
+Tabs can also be dragged to reorder them, middle-clicked to close them, and double-clicked
+to rename them.
 
 ### Split panes
 
-| | |
+| Keys | Action |
 |---|---|
 | Ctrl+Shift+E | Split: new pane to the right |
 | Ctrl+Shift+O | Split: new pane below |
 | Ctrl+Shift+W | Close the pane (the tab, if it's the last one) |
-| Ctrl+Alt+arrows, or click | Move to the pane in that direction |
-| Ctrl+Shift+Z | Zoom: show only this pane, and back |
-| Drag a divider | Resize (double-click it for an even split) |
-| Ctrl+Alt+Shift+arrows | Swap the pane with its neighbour in that direction |
-| Ctrl+Shift+drag anywhere in a pane, or drag the grip at its top | Move it: onto a side of another pane, onto its middle to swap, onto a tab to move it there, or onto + for a new tab |
+| Ctrl+Alt+arrows | Go to the pane in that direction |
+| Ctrl+Alt+Shift+arrows | Swap the pane with the one in that direction |
+| Ctrl+Shift+Z | Zoom the pane to fill the tab, and back |
 
-### Search
+| Mouse | Action |
+|---|---|
+| Drag a divider | Resize; double-click it for an even split |
+| Ctrl+Shift+drag in a pane, or drag the grip at its top | Move the pane: onto a side of another pane, onto its middle to swap them, onto a tab, or onto + for a new tab |
 
-Ctrl+Shift+F searches the pane's scrollback. Enter or ↑ goes to older matches,
-Shift+Enter or ↓ to newer ones, Aa matches case, Esc closes.
+## Configuration
 
-### Closing and notifications
+Everything can be changed on the settings page (Ctrl+,). Changes apply straight away and
+are saved in `~/.config/terminaali/terminaali.conf`.
 
-Closing a pane, a tab or the window asks first if a program (anything other than the
-shell) is still running in it. When a command that ran for 10 seconds or more finishes
-in a tab you aren't looking at, or while Terminaali isn't focused, you get a desktop
-notification (click it to jump there) and the window is marked urgent. A bell while
-Terminaali isn't focused marks it urgent too.
+| Group | Settings |
+|---|---|
+| Colours | Wallpaper or Tokyo Night; whether programs' 16 colours follow the wallpaper; background opacity |
+| Text | Font, size, line height |
+| Cursor | Block, bar or underline; blinking (programs like vim can still change it) |
+| Scrolling | Scrollback length, wheel speed |
+| Shell, tabs and windows | Shell command (empty means your login shell; arguments allowed, like `fish -l`); hide the tab bar with one tab; one process for all windows; whether new tabs start in the current folder or at home |
+| Alerts | Ask before closing running programs; notify when long commands finish, and after how long; flash on bell |
+| Performance | Draw with the GPU or the CPU (takes effect after a restart) |
 
-In programs that use the mouse (htop, vim with mouse on), hold Shift to select text.
-The scrollback keeps the last 10,000 lines.
+### Colours from your wallpaper
 
-## Settings
+With **Colours: Wallpaper**, Terminaali takes one colour from your current wallpaper and
+turns its interface towards it. Program colours lean towards it as well but stay
+distinct from each other, so `ls`, git and prompts keep their meaning. It looks for the
+wallpaper in this order:
 
-Ctrl+, (or the gear, or Settings in the right-click menu). Everything applies at once and
-is kept in `~/.config/terminaali/terminaali.conf`.
+1. `$XDG_STATE_HOME/shell-new/palette.json`, a file containing `{"source": "#rrggbb"}`
+2. `$XDG_STATE_HOME/shell-new/wallpapers`, lines of the form `MONITOR|/path/to/image`
+3. `hyprctl hyprpaper listactive`
 
-- **Colours:** follow the wallpaper or plain Tokyo Night, using the same colour engine as
-  Kansio, Kuva, Mittari and Muistio. It reads `~/.local/state/shell-new/palette.json`, then
-  shell-new's `wallpapers` file, then `hyprctl hyprpaper listactive`, and re-themes live when
-  the wallpaper changes. Programs' 16 colours can lean towards the wallpaper too (on by
-  default) while staying distinct. Background opacity, for Hyprland's blur.
-- **Text:** font (any installed monospace font), size, line height
-- **Cursor:** block, bar or underline, and blinking. Programs like vim can still change it.
-- **Scrolling:** scrollback length, wheel speed
-- **Shell and tabs:** the shell command (empty = your login shell), and whether new tabs and
-  panes start in the current folder or at home
-- **Alerts:** ask before closing running programs, notify when long commands finish (and
-  after how long), flash on bell
+If none of these find a wallpaper, it uses Tokyo Night. The folder is watched, so a new
+wallpaper re-themes open windows straight away. Any wallpaper tool can use the first
+option by writing that file.
 
-## Stages
+### Environment
 
-1. Core terminal ✓
-2. Scrollback, selection, copy/paste, links, zoom keys ✓
-3. Tabs ✓
-4. Split panes, search, close prompts, notifications ✓
-5. Settings and wallpaper colours ✓
+| Variable | Effect |
+|---|---|
+| `QT_QUICK_BACKEND=software` | Draw with the CPU regardless of the setting |
+| `TERM`, `COLORTERM`, `TERM_PROGRAM` | Set for programs to `xterm-256color`, `truecolor` and `Terminaali` |
+
+## Project layout
+
+```
+src/
+  main.cpp           start-up, command line, settings that apply before the window opens
+  terminalview.*     the terminal: libvterm, drawing, keyboard and mouse, scrollback, search
+  ptyprocess.*       starts the shell on a pseudo-terminal and moves bytes in and out
+  instance.*         one process for all windows: later launches hand their request over
+  colorscheme.*      colours from the wallpaper
+  config.*           settings file, font list
+  notifier.*         desktop notifications over D-Bus
+qml/
+  App.qml            opens windows
+  Main.qml           one window: tabs and panes, shortcuts
+  Session.qml        one pane with its scrollbar, search bar and hints
+  TabStrip.qml       the tab bar
+  SettingsPage.qml   settings, with Switch, Segmented and ValueSlider controls
+  Theme.qml, Prefs.qml
+data/terminaali.svg  icon
+```
+
+## Credits
+
+- [libvterm](https://www.leonerd.org.uk/code/libvterm/) by Paul Evans, for terminal emulation
+- [Qt](https://www.qt.io/), for everything on screen
+- The [Tokyo Night](https://github.com/enkia/tokyo-night-vscode-theme) colour scheme by enkia,
+  with terminal colours from [tokyonight.nvim](https://github.com/folke/tokyonight.nvim)
+- Shapes and motion after [Material 3 Expressive](https://m3.material.io/)
+
+## License
+
+Terminaali is free software: you can redistribute it and/or modify it under the terms of
+the GNU General Public License, version 3, as published by the Free Software Foundation.
+See [LICENSE](LICENSE) for the full text.

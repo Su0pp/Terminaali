@@ -26,6 +26,7 @@ Popup {
     }
 
     signal newTabRequested
+    signal newWindowRequested
     signal splitRequested(string dir)
     signal closePaneRequested
     signal searchRequested
@@ -36,6 +37,7 @@ Popup {
     contentItem: Column {
         spacing: 2
         MenuEntry { label: "New tab"; shortcut: "Ctrl+Shift+T"; onTriggered: { menu.close(); menu.newTabRequested() } }
+        MenuEntry { label: "New window"; shortcut: "Ctrl+Shift+N"; onTriggered: { menu.close(); menu.newWindowRequested() } }
         MenuEntry { label: "Split right"; shortcut: "Ctrl+Shift+E"; onTriggered: { menu.close(); menu.splitRequested("h") } }
         MenuEntry { label: "Split down"; shortcut: "Ctrl+Shift+O"; onTriggered: { menu.close(); menu.splitRequested("v") } }
         MenuEntry { label: "Move to new tab"; visible: menu.panes > 1; onTriggered: { menu.close(); menu.moveToNewTabRequested() } }
