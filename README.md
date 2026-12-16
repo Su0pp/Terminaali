@@ -45,7 +45,7 @@ system monospace font.
 | | |
 |---|---|
 | Ctrl+Shift+T, or the + button | New tab, in the same folder as the current one |
-| Ctrl+Shift+W, middle-click, or × | Close tab |
+| Ctrl+Shift+Q, middle-click, or × | Close tab |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab (also Ctrl+PageDown / Ctrl+PageUp) |
 | Alt+1 … Alt+8, Alt+9 | Go to tab 1–8, or the last tab |
 | Ctrl+Shift+PageUp / PageDown | Move the tab left / right (or drag it) |
@@ -53,15 +53,60 @@ system monospace font.
 | Wheel over the tabs | Scroll them when there are many |
 
 A spinning cookie on a tab means a program is running in it; a cyan dot means new
-output in a background tab, and a yellow dot means it rang the bell.
+output in a background tab, a yellow dot means it rang the bell, and a green dot means a
+long command finished there. A number on the tab is how many panes it's split into.
+
+### Split panes
+
+| | |
+|---|---|
+| Ctrl+Shift+E | Split: new pane to the right |
+| Ctrl+Shift+O | Split: new pane below |
+| Ctrl+Shift+W | Close the pane (the tab, if it's the last one) |
+| Ctrl+Alt+arrows, or click | Move to the pane in that direction |
+| Ctrl+Shift+Z | Zoom: show only this pane, and back |
+| Drag a divider | Resize (double-click it for an even split) |
+| Ctrl+Alt+Shift+arrows | Swap the pane with its neighbour in that direction |
+| Ctrl+Shift+drag anywhere in a pane, or drag the grip at its top | Move it: onto a side of another pane, onto its middle to swap, onto a tab to move it there, or onto + for a new tab |
+
+### Search
+
+Ctrl+Shift+F searches the pane's scrollback. Enter or ↑ goes to older matches,
+Shift+Enter or ↓ to newer ones, Aa matches case, Esc closes.
+
+### Closing and notifications
+
+Closing a pane, a tab or the window asks first if a program (anything other than the
+shell) is still running in it. When a command that ran for 10 seconds or more finishes
+in a tab you aren't looking at, or while Terminaali isn't focused, you get a desktop
+notification (click it to jump there) and the window is marked urgent. A bell while
+Terminaali isn't focused marks it urgent too.
 
 In programs that use the mouse (htop, vim with mouse on), hold Shift to select text.
 The scrollback keeps the last 10,000 lines.
+
+## Settings
+
+Ctrl+, (or the gear, or Settings in the right-click menu). Everything applies at once and
+is kept in `~/.config/terminaali/terminaali.conf`.
+
+- **Colours:** follow the wallpaper or plain Tokyo Night, using the same colour engine as
+  Kansio, Kuva, Mittari and Muistio. It reads `~/.local/state/shell-new/palette.json`, then
+  shell-new's `wallpapers` file, then `hyprctl hyprpaper listactive`, and re-themes live when
+  the wallpaper changes. Programs' 16 colours can lean towards the wallpaper too (on by
+  default) while staying distinct. Background opacity, for Hyprland's blur.
+- **Text:** font (any installed monospace font), size, line height
+- **Cursor:** block, bar or underline, and blinking. Programs like vim can still change it.
+- **Scrolling:** scrollback length, wheel speed
+- **Shell and tabs:** the shell command (empty = your login shell), and whether new tabs and
+  panes start in the current folder or at home
+- **Alerts:** ask before closing running programs, notify when long commands finish (and
+  after how long), flash on bell
 
 ## Stages
 
 1. Core terminal ✓
 2. Scrollback, selection, copy/paste, links, zoom keys ✓
 3. Tabs ✓
-4. Split panes, search, close prompts, notifications
-5. Settings and wallpaper colours
+4. Split panes, search, close prompts, notifications ✓
+5. Settings and wallpaper colours ✓

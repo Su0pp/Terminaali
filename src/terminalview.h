@@ -30,12 +30,19 @@ class TerminalView : public QQuickPaintedItem
     // Look
     Q_PROPERTY(QStringList fontFamilies READ fontFamilies WRITE setFontFamilies NOTIFY fontChanged)
     Q_PROPERTY(qreal fontSize READ fontSize WRITE setFontSize NOTIFY fontChanged)
+    // The size Ctrl+0 goes back to; setting it also sets fontSize
+    Q_PROPERTY(qreal defaultFontSize READ defaultFontSize WRITE setDefaultFontSize NOTIFY fontChanged)
     Q_PROPERTY(qreal lineHeight READ lineHeight WRITE setLineHeight NOTIFY fontChanged)
     Q_PROPERTY(QColor foreground READ foreground WRITE setForeground NOTIFY colorsChanged)
     Q_PROPERTY(QColor background READ background WRITE setBackground NOTIFY colorsChanged)
     Q_PROPERTY(QColor cursorColor MEMBER m_cursorColor NOTIFY colorsChanged)
     Q_PROPERTY(QColor cursorTextColor MEMBER m_cursorTextColor NOTIFY colorsChanged)
     Q_PROPERTY(QVariantList ansiColors READ ansiColors WRITE setAnsiColors NOTIFY colorsChanged)
+
+    // Your cursor: 0 block, 1 underline, 2 bar. Programs can still change it while they run.
+    Q_PROPERTY(int cursorStyle READ cursorStyle WRITE setCursorStyle NOTIFY cursorChanged)
+    Q_PROPERTY(bool cursorBlink READ cursorBlink WRITE setCursorBlink NOTIFY cursorChanged)
+    Q_PROPERTY(qreal wheelLines MEMBER m_wheelLines NOTIFY scrollChanged)
 
     // State
     Q_PROPERTY(QString title READ title NOTIFY titleChanged)
@@ -61,6 +68,10 @@ class TerminalView : public QQuickPaintedItem
     Q_PROPERTY(QString currentDirectory READ currentDirectory NOTIFY processInfoChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY processInfoChanged)
 
+    // Search in the scrollback: how many matches, and which one is current (1-based, 0 = none)
+    Q_PROPERTY(int searchCount READ searchCount NOTIFY searchChanged)
+    Q_PROPERTY(int searchIndex READ searchIndex NOTIFY searchChanged)
+
 public:
     explicit TerminalView(QQuickItem *parent = nullptr);
     ~TerminalView() override;
@@ -70,6 +81,12 @@ public:
     QStringList fontFamilies() const { return m_fontFamilies; }
     void setFontFamilies(const QStringList &families);
     qreal fontSize() const { return m_fontSize; }
+    qreal defaultFontSize() const { return m_defaultFontSize; }
+    void setDefaultFontSize(qreal size);
+    int cursorStyle() const { return m_userCursorStyle; }
+    void setCursorStyle(int style);
+    bool cursorBlink() const { return m_userCursorBlink; }
+    void setCursorBlink(bool blink);
     void setFontSize(qreal size);
     qreal lineHeight() const { return m_lineHeight; }
     void setLineHeight(qreal factor);
@@ -95,6 +112,8 @@ public:
     QString foregroundProcess() const { return m_fgProcess; }
     QString currentDirectory() const { return m_cwd; }
     bool busy() const { return m_busy; }
+    int searchCount() const { return int(m_matches.size()); }
+    int searchIndex() const { return m_current >= 0 ? m_current + 1 : 0; }
 
     Q_INVOKABLE void paste();
     Q_INVOKABLE void pasteSelection(); // middle-click: the primary selection
@@ -109,6 +128,11 @@ public:
     Q_INVOKABLE void scrollToBottom() { scrollTo(0, true); }
     Q_INVOKABLE void resetZoom();
     Q_INVOKABLE QString liveDirectory(); // the shell's folder right now
+    Q_INVOKABLE bool liveBusy();         // is a program other than the shell running, right now
+
+    Q_INVOKABLE void search(const QString &text, bool caseSensitive);
+    Q_INVOKABLE void searchStep(int direction); // +1 = older (up), -1 = newer (down)
+    Q_INVOKABLE void clearSearch();
     Q_INVOKABLE void sendText(const QString &text);
     Q_INVOKABLE void zoom(int steps);
 
@@ -126,8 +150,13 @@ signals:
     void hoveredLinkChanged();
     void contextMenuRequested(qreal x, qreal y);
     void zoomed();
+    void cursorChanged();
+    // Ctrl+Shift+drag: move this pane (window coordinates)
+    void paneDragMoved(qreal x, qreal y);
+    void paneDragEnded();
     void activity(); // new output arrived
     void processInfoChanged();
+    void searchChanged();
 
 protected:
     void componentComplete() override;
@@ -200,6 +229,8 @@ private:
     void updateLink(const QPointF &p);
     void snapToBottom();
     void refreshProcessInfo();
+    void findMatches();
+    void revealMatch();
 
     void startIfReady();
     void updateFontMetrics();
@@ -207,6 +238,7 @@ private:
     void applyColors();
     void onReceived(const QByteArray &data);
     void scheduleRepaint();
+    void requestPaint(); // update(), unless a synchronized frame is still arriving
     void restartBlink();
     VTermModifier modifiers(Qt::KeyboardModifiers mods) const;
     bool mouseReporting() const { return m_mouseMode != VTERM_PROP_MOUSE_NONE; }
@@ -282,7 +314,37 @@ private:
         Pos start, end;
     } m_link;
     QColor m_linkColor{0x7a, 0xa2, 0xf7};
-    qreal m_defaultFontSize = -1;
+    qreal m_defaultFontSize = 11.5;
+    int m_userCursorStyle = 0;
+    bool m_userCursorBlink = true;
+    bool m_appCursorShape = false; // the running program picked the shape or blinking
+    bool m_appCursorBlink = false;
+    qreal m_wheelLines = 5;
+    bool m_paneDragPress = false;
+    bool m_paneDragging = false;
+
+    // Search
+    struct Match
+    {
+        Pos start;
+        int length = 0;
+    };
+    QString m_searchText;
+    bool m_searchCase = false;
+    bool m_searchStale = false;
+    std::vector<Match> m_matches; // oldest first
+    int m_current = -1;
+    QColor m_matchColor{0xe0, 0xaf, 0x68, 90};
+    QColor m_currentMatchColor{0xff, 0x9e, 0x64};
+
+    // Synchronized output (ESC[?2026h … ESC[?2026l): programs like btop ask us to hold the
+    // picture until a whole frame has arrived, so a half-drawn screen never shows.
+    bool m_syncHold = false;
+    bool m_paintPending = false;
+    QTimer m_syncTimeout;     // don't wait forever if a program forgets to finish
+    QByteArray m_syncTail;    // the end of the last chunk, for sequences split across reads
+    QTimer m_repaintDelay;    // gathers output that arrives in pieces into one repaint
+    void handleSync(QByteArray &data);
 
     QTimer m_infoTimer;
     QString m_fgProcess;

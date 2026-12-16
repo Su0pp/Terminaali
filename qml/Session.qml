@@ -1,22 +1,33 @@
 import QtQuick
 import Terminaali
 
-// One tab's terminal, with its scrollbar, jump button and hints
+// One pane: a terminal on its own rounded card, with its scrollbar, search,
+// jump button and hints. Main places it; a tab can hold several.
 Item {
     id: session
     property int uid: -1
-    property string customTitle: ""
     property string homeDirectory: ""
     property alias term: term
     property alias program: term.program
     property alias arguments: term.arguments
     property alias workingDirectory: term.workingDirectory
-    property bool current: false
+    property bool shown: false    // its tab is the current one
+    property bool focused: false  // the pane with the keyboard in its tab
+    property bool single: true    // the only pane showing (no split, or zoomed)
     property bool hasActivity: false
     property bool hasBell: false
+    property bool hasDone: false  // a long command finished while you weren't looking
 
     signal closeRequested
     signal contextMenuRequested(real x, real y)
+    signal focusRequested
+    signal commandFinished(string name, real seconds)
+    signal dragMoved(real x, real y) // window coordinates
+    signal dragEnded
+    property bool canDrag: false     // set by Main: there's somewhere to move it
+    property bool lifted: false      // being dragged right now
+
+    function openSearch() { searchBar.show() }
 
     // Tab title: one you gave it, else what the shell says, else what's running or where
     readonly property string shortDirectory: {
@@ -26,44 +37,113 @@ Item {
         if (d === "/") return "/"
         return d.substring(d.lastIndexOf("/") + 1)
     }
-    readonly property string label: customTitle.length > 0 ? customTitle
-                                   : term.title.length > 0 ? term.title
+    readonly property string label: term.title.length > 0 ? term.title
                                    : term.busy && term.foregroundProcess.length > 0 ? term.foregroundProcess
                                    : shortDirectory.length > 0 ? shortDirectory : "Terminaali"
 
-    visible: current
-    onCurrentChanged: if (current) { hasActivity = false; hasBell = false; term.forceActiveFocus() }
+    visible: shown
+    onShownChanged: if (shown) { hasActivity = false; hasBell = false; hasDone = false }
+    onFocusedChanged: if (focused && shown && !searchBar.open) term.forceActiveFocus()
+
+    // New panes grow in
+    property bool grown: false
+    opacity: !grown ? 0 : lifted ? 0.45 : 1
+    Component.onCompleted: grown = true
+    Behavior on opacity { NumberAnimation { duration: Theme.medium } }
+
+    readonly property real cardRadius: single ? Theme.radiusLarge : 22
+    // Lifted while dragged: the pane fades back and shrinks a touch
+    scale: lifted ? 0.97 : 1
+    Behavior on scale { NumberAnimation { duration: Theme.medium; easing.type: Easing.OutBack } }
+    Rectangle {
+        id: card
+        anchors.fill: parent
+        radius: session.cardRadius
+        color: Prefs.cardColor
+        Behavior on radius { NumberAnimation { duration: Theme.medium; easing.type: Easing.OutBack } }
+    }
+
+    // How long the program in front has been running, for "finished" notifications
+    property bool wasBusy: false
+    property real busySince: 0
+    property string busyName: ""
+    Connections {
+        target: term
+        function onProcessInfoChanged() {
+            if (term.busy && !session.wasBusy) {
+                session.busySince = Date.now()
+                session.busyName = term.foregroundProcess
+            } else if (!term.busy && session.wasBusy) {
+                session.commandFinished(session.busyName, (Date.now() - session.busySince) / 1000)
+            } else if (term.busy && term.foregroundProcess.length > 0) {
+                session.busyName = term.foregroundProcess
+            }
+            session.wasBusy = term.busy
+        }
+    }
 
     TerminalView {
         id: term
-        anchors { fill: parent; margins: 16; topMargin: 14; bottomMargin: 12 }
-        focus: session.current
-        fontFamilies: Theme.monoFonts
-        fontSize: Theme.monoSize
+        anchors {
+            fill: parent
+            margins: session.single ? 16 : 12
+            topMargin: session.single ? 14 : 10
+            bottomMargin: session.single ? 12 : 8
+        }
+        focus: session.focused
+        onActiveFocusChanged: if (activeFocus) session.focusRequested()
+        fontFamilies: Prefs.termFonts
+        defaultFontSize: Prefs.fontSize
+        lineHeight: Prefs.lineHeight
+        cursorStyle: Prefs.cursorStyle
+        cursorBlink: Prefs.cursorBlink
+        wheelLines: Prefs.wheelLines
+        scrollbackLimit: Prefs.scrollback
         foreground: Theme.text
         background: Theme.base
         cursorColor: Theme.text
         cursorTextColor: Theme.base
-        ansiColors: Theme.ansi
+        ansiColors: Prefs.ansi
         selectionColor: Theme.selection
         linkColor: Theme.blue
 
         onFinished: session.closeRequested()
-        onActivity: if (!session.current) session.hasActivity = true
+        onActivity: if (!session.shown) session.hasActivity = true
         onBell: {
-            if (session.current) bellFlash.restart()
+            if (session.shown) { if (Prefs.bellFlash) bellFlash.restart() }
             else session.hasBell = true
         }
         onGridChanged: if (!zoomBadge.running) sizeBadge.restart()
         onZoomed: { sizeBadge.stop(); zoomBadge.restart() }
         onScrollChanged: scrollbar.poke()
         onContextMenuRequested: (x, y) => session.contextMenuRequested(x + term.x, y + term.y)
+        // Ctrl+Shift+drag anywhere moves the pane, like the grip
+        onPaneDragMoved: (x, y) => { if (session.canDrag) session.dragMoved(x, y) }
+        onPaneDragEnded: if (session.canDrag) session.dragEnded()
     }
 
-    // Bell: a brief yellow outline around the surface
+    // Split panes: the one you're typing in gets a soft ring, the others dim a little
     Rectangle {
         anchors.fill: parent
-        radius: Theme.radiusLarge
+        radius: session.cardRadius
+        color: Theme.crust
+        opacity: !session.single && !session.focused ? 0.28 : 0
+        Behavior on opacity { NumberAnimation { duration: Theme.medium } }
+    }
+    Rectangle {
+        anchors.fill: parent
+        radius: session.cardRadius
+        color: "transparent"
+        border.width: 2
+        border.color: Theme.withAlpha(Theme.blue, 0.55)
+        opacity: !session.single && session.focused ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: Theme.medium } }
+    }
+
+    // Bell: a brief yellow outline around the pane
+    Rectangle {
+        anchors.fill: parent
+        radius: session.cardRadius
         color: "transparent"
         border.width: 2
         border.color: Theme.yellow
@@ -91,6 +171,57 @@ Item {
         }
         Timer { id: sizeBadge; interval: 900 }
         Timer { id: zoomBadge; interval: 1200 }
+    }
+
+    // Grip: drag the pane by it, like a window
+    HoverHandler { id: paneHover }
+    Item {
+        id: grip
+        visible: session.canDrag
+        z: 6
+        width: 96; height: 16
+        anchors { top: parent.top; horizontalCenter: parent.horizontalCenter }
+        Rectangle {
+            anchors.centerIn: parent
+            anchors.verticalCenterOffset: -1
+            width: gripArea.containsMouse || gripArea.pressed ? 44 : 32
+            height: 5
+            radius: 2.5
+            color: gripArea.pressed ? Theme.blue : gripArea.containsMouse ? Theme.subtext : Theme.outline
+            opacity: gripArea.containsMouse || gripArea.pressed ? 1
+                   : paneHover.hovered && paneHover.point.position.y < 48 ? 0.8 : 0
+            Behavior on opacity { NumberAnimation { duration: Theme.fast } }
+            Behavior on width { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutBack } }
+            Behavior on color { ColorAnimation { duration: Theme.fast } }
+        }
+        MouseArea {
+            id: gripArea
+            anchors.fill: parent
+            hoverEnabled: true
+            preventStealing: true
+            cursorShape: dragging ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+            property bool dragging: false
+            property point start
+            onPressed: (mouse) => { start = Qt.point(mouse.x, mouse.y); dragging = false }
+            onPositionChanged: (mouse) => {
+                if (!pressed) return
+                if (!dragging && Math.hypot(mouse.x - start.x, mouse.y - start.y) > 6) dragging = true
+                if (!dragging) return
+                const p = mapToItem(null, mouse.x, mouse.y)
+                session.dragMoved(p.x, p.y)
+            }
+            onReleased: { if (dragging) session.dragEnded(); dragging = false }
+            onCanceled: { if (dragging) session.dragEnded(); dragging = false }
+        }
+    }
+
+    SearchBar {
+        id: searchBar
+        term: term
+        width: Math.min(372, session.width - 24)
+        anchors { right: parent.right; top: parent.top; rightMargin: 12; topMargin: 10 }
+        z: 5
+        onClosed: if (session.focused) term.forceActiveFocus()
     }
 
     // Scrollbar: a slim pill that appears while scrolling or when hovered

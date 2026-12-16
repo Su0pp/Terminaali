@@ -1,10 +1,11 @@
 cmake_minimum_required(VERSION 3.21)
-project(terminaali VERSION 0.1.0 LANGUAGES CXX)
+project(terminaali VERSION 0.5.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(Qt6 6.4 REQUIRED COMPONENTS Gui Qml Quick)
+find_package(Qt6 6.4 QUIET COMPONENTS DBus) # for desktop notifications; optional
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(VTERM REQUIRED IMPORTED_TARGET vterm>=0.3)
 qt_standard_project_setup()
@@ -13,10 +14,13 @@ qt_add_executable(terminaali
     src/main.cpp
     src/ptyprocess.h src/ptyprocess.cpp
     src/terminalview.h src/terminalview.cpp
+    src/notifier.h src/notifier.cpp
+    src/colorscheme.h src/colorscheme.cpp
+    src/config.h src/config.cpp
 )
 target_include_directories(terminaali PRIVATE src)
 
-set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(qml/Theme.qml qml/Prefs.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 qt_add_qml_module(terminaali
     URI Terminaali
@@ -30,12 +34,25 @@ qt_add_qml_module(terminaali
         qml/TabMenu.qml
         qml/TabStrip.qml
         qml/Session.qml
+        qml/SearchBar.qml
+        qml/ConfirmDialog.qml
+        qml/Prefs.qml
+        qml/Switch.qml
+        qml/Segmented.qml
+        qml/ValueSlider.qml
+        qml/SettingsPage.qml
 )
 
 # The app icon, built in for the window icon (also installed to the icon theme below)
 qt_add_resources(terminaali "terminaali_icon" PREFIX "/" FILES data/terminaali.svg)
 
 target_compile_definitions(terminaali PRIVATE PROJECT_VERSION_STRING="${PROJECT_VERSION}")
+if(Qt6DBus_FOUND)
+    target_link_libraries(terminaali PRIVATE Qt6::DBus)
+    target_compile_definitions(terminaali PRIVATE TERMINAALI_HAVE_DBUS)
+else()
+    message(STATUS "Qt6 DBus not found: building without desktop notifications")
+endif()
 target_link_libraries(terminaali PRIVATE Qt6::Gui Qt6::Qml Qt6::Quick PkgConfig::VTERM util)
 
 include(GNUInstallDirs)

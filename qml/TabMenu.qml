@@ -29,6 +29,6 @@ Popup {
         spacing: 2
         MenuEntry { label: "Rename"; shortcut: "Ctrl+Shift+R"; onTriggered: { menu.close(); menu.rename(menu.uid) } }
         MenuEntry { label: "Close others"; onTriggered: { menu.close(); menu.closeOthers(menu.uid) } }
-        MenuEntry { label: "Close tab"; shortcut: "Ctrl+Shift+W"; onTriggered: { menu.close(); menu.closeTab(menu.uid) } }
+        MenuEntry { label: "Close tab"; shortcut: "Ctrl+Shift+Q"; onTriggered: { menu.close(); menu.closeTab(menu.uid) } }
     }
 }

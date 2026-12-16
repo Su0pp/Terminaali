@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Window
 import Terminaali
 
 // The row of tabs: rounded pills, the active one morphs into a softer square
@@ -6,11 +7,25 @@ Item {
     id: strip
     property ListModel tabs
     property int currentUid: -1
-    property var sessionFor: function (uid) { return null }
+    property var infoFor: function (uid) { return null }
+    property int dropUid: -1 // a pane is being dragged over this tab (-2: over the + button)
+
+    // Which tab is at a point in the strip: its id, -2 for the + button, -1 for none
+    function tabAt(x, y) {
+        const a = addButton.mapFromItem(strip, x, y)
+        if (a.x >= 0 && a.y >= 0 && a.x < addButton.width && a.y < addButton.height) return -2
+        for (let i = 0; i < repeater.count; ++i) {
+            const item = repeater.itemAt(i)
+            const p = item.mapFromItem(strip, x, y)
+            if (p.x >= 0 && p.y >= 0 && p.x < item.width && p.y < item.height) return item.uid
+        }
+        return -1
+    }
 
     signal activate(int uid)
     signal close(int uid)
     signal newTab
+    signal renamed
     signal tabMenuRequested(int uid, real x, real y)
 
     function startRename(uid) {
@@ -61,7 +76,8 @@ Item {
             required property int index
             required property int uid
             required property string customTitle
-            readonly property var session: strip.sessionFor(uid)
+            readonly property var info: strip.infoFor(uid)
+            readonly property string label: customTitle.length > 0 ? customTitle : info ? info.label : ""
             readonly property bool active: uid === strip.currentUid
             property bool editing: false
             // While dragged, the tab follows the mouse; the others slide out of the way
@@ -88,7 +104,9 @@ Item {
                 anchors.bottomMargin: 5
                 radius: tab.active ? 12 : height / 2
                 color: tab.active ? Theme.primaryContainer
-                     : mouse.containsMouse ? Theme.surfaceHigh : Theme.surface
+                     : mouse.containsMouse || strip.dropUid === tab.uid ? Theme.surfaceHigh : Theme.surface
+                border.width: strip.dropUid === tab.uid ? 2 : 0
+                border.color: Theme.blue
                 scale: mouse.pressed && !mouse.dragging ? 0.96 : 1
                 Behavior on radius { NumberAnimation { duration: Theme.medium; easing.type: Easing.OutBack; easing.overshoot: 1.4 } }
                 Behavior on color { ColorAnimation { duration: Theme.fast } }
@@ -99,29 +117,35 @@ Item {
                     id: status
                     width: 14; height: 14
                     anchors { left: parent.left; leftMargin: 12; verticalCenter: parent.verticalCenter }
-                    readonly property bool busy: tab.session !== null && tab.session.term.busy
-                    readonly property bool bell: tab.session !== null && tab.session.hasBell
-                    readonly property bool news: tab.session !== null && tab.session.hasActivity
+                    readonly property bool busy: !!tab.info && tab.info.busy
+                    readonly property bool bell: !!tab.info && tab.info.bell
+                    readonly property bool done: !!tab.info && tab.info.done
+                    readonly property bool news: !!tab.info && tab.info.news
 
                     Cookie {
+                        id: spinner
                         anchors.fill: parent
-                        visible: status.busy && !status.bell
+                        visible: status.busy && !status.bell && !status.done
                         color: tab.active ? Theme.blue : Theme.muted
                         lobes: 7
                         depth: 0.14
-                        RotationAnimation on rotation {
-                            from: 0; to: 360; duration: 2400
-                            loops: Animation.Infinite
-                            running: status.busy && !status.bell
+                        // Ticks round in small steps rather than animating smoothly: each frame
+                        // redraws the window, so this keeps a running program nearly free.
+                        // It rests while Terminaali isn't focused.
+                        Timer {
+                            interval: 350
+                            repeat: true
+                            running: spinner.visible && Window.window !== null && Window.window.active
+                            onTriggered: spinner.rotation = (spinner.rotation + 360 / 14) % 360
                         }
                     }
                     Rectangle {
                         anchors.centerIn: parent
-                        visible: !status.busy || status.bell
-                        width: status.bell || status.news ? 8 : 6
+                        visible: !status.busy || status.bell || status.done
+                        width: status.bell || status.done || status.news ? 8 : 6
                         height: width
                         radius: width / 2
-                        color: status.bell ? Theme.yellow : status.news ? Theme.cyan
+                        color: status.bell ? Theme.yellow : status.done ? Theme.green : status.news ? Theme.cyan
                              : tab.active ? Theme.blue : Theme.outline
                         Behavior on width { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutBack } }
                         Behavior on color { ColorAnimation { duration: Theme.fast } }
@@ -133,10 +157,10 @@ Item {
                     visible: !tab.editing
                     anchors {
                         left: status.right; leftMargin: 9
-                        right: closeButton.left; rightMargin: 4
+                        right: paneBadge.visible ? paneBadge.left : closeButton.left; rightMargin: 4
                         verticalCenter: parent.verticalCenter
                     }
-                    text: tab.session ? tab.session.label : ""
+                    text: tab.label
                     elide: Text.ElideRight
                     color: tab.active ? Theme.text : Theme.subtext
                     font { family: Theme.uiFont; pixelSize: 13; weight: tab.active ? Font.DemiBold : Font.Normal }
@@ -152,7 +176,7 @@ Item {
                     font: label.font
                     clip: true
                     onVisibleChanged: if (visible) {
-                        text = tab.session ? tab.session.label : ""
+                        text = tab.label
                         selectAll()
                         forceActiveFocus()
                     }
@@ -166,7 +190,26 @@ Item {
                             strip.tabs.setProperty(tab.index, "customTitle", text.trim())
                         }
                         tab.editing = false
-                        if (tab.session) tab.session.term.forceActiveFocus()
+                        strip.renamed()
+                    }
+                }
+
+                // How many panes the tab is split into; filled in while zoomed to one
+                Rectangle {
+                    id: paneBadge
+                    visible: !!tab.info && tab.info.panes > 1
+                    anchors { right: closeButton.left; rightMargin: 4; verticalCenter: parent.verticalCenter }
+                    width: 20; height: 18
+                    radius: tab.info && tab.info.zoomed ? 5 : 9
+                    color: tab.info && tab.info.zoomed ? Theme.blue : "transparent"
+                    border.width: 1.5
+                    border.color: tab.active ? Theme.blue : Theme.outline
+                    Behavior on radius { NumberAnimation { duration: Theme.medium; easing.type: Easing.OutBack } }
+                    Text {
+                        anchors.centerIn: parent
+                        text: tab.info ? tab.info.panes : ""
+                        color: tab.info && tab.info.zoomed ? Theme.base : tab.active ? Theme.blue : Theme.muted
+                        font { family: Theme.uiFont; pixelSize: 11; weight: Font.Bold }
                     }
                 }
 
@@ -252,11 +295,11 @@ Item {
         anchors { right: parent.right; verticalCenter: parent.verticalCenter }
         Cookie {
             anchors.fill: parent
-            color: addArea.containsMouse ? Theme.primaryContainer : Theme.surface
+            color: addArea.containsMouse || strip.dropUid === -2 ? Theme.primaryContainer : Theme.surface
             lobes: 8
             depth: 0.08
             rotation: addArea.containsMouse ? 45 : 0
-            scale: addArea.pressed ? 0.9 : 1
+            scale: addArea.pressed ? 0.9 : strip.dropUid === -2 ? 1.15 : 1
             Behavior on rotation { NumberAnimation { duration: Theme.medium; easing.type: Easing.OutBack; easing.overshoot: 1.6 } }
             Behavior on scale { NumberAnimation { duration: Theme.fast } }
         }

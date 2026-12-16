@@ -26,9 +26,21 @@ Popup {
     }
 
     signal newTabRequested
+    signal splitRequested(string dir)
+    signal closePaneRequested
+    signal searchRequested
+    signal moveToNewTabRequested
+    signal settingsRequested
+    property int paneUid: -1
+    property int panes: 1
     contentItem: Column {
         spacing: 2
         MenuEntry { label: "New tab"; shortcut: "Ctrl+Shift+T"; onTriggered: { menu.close(); menu.newTabRequested() } }
+        MenuEntry { label: "Split right"; shortcut: "Ctrl+Shift+E"; onTriggered: { menu.close(); menu.splitRequested("h") } }
+        MenuEntry { label: "Split down"; shortcut: "Ctrl+Shift+O"; onTriggered: { menu.close(); menu.splitRequested("v") } }
+        MenuEntry { label: "Move to new tab"; visible: menu.panes > 1; onTriggered: { menu.close(); menu.moveToNewTabRequested() } }
+        MenuEntry { label: "Close pane"; shortcut: "Ctrl+Shift+W"; visible: menu.panes > 1; onTriggered: { menu.close(); menu.closePaneRequested() } }
+        Item { width: parent.width; height: 9; Rectangle { anchors.centerIn: parent; width: parent.width - 16; height: 1; color: Theme.surfaceHigh } }
         MenuEntry {
             label: "Copy"; shortcut: "Ctrl+Shift+C"
             enabled: !!menu.terminal && menu.terminal.hasSelection
@@ -36,6 +48,7 @@ Popup {
         }
         MenuEntry { label: "Paste"; shortcut: "Ctrl+Shift+V"; onTriggered: { menu.terminal.paste(); menu.close() } }
         MenuEntry { label: "Select all"; shortcut: "Ctrl+Shift+A"; onTriggered: { menu.terminal.selectAll(); menu.close() } }
+        MenuEntry { label: "Search"; shortcut: "Ctrl+Shift+F"; onTriggered: { menu.close(); menu.searchRequested() } }
         Item { width: parent.width; height: 9; Rectangle { anchors.centerIn: parent; width: parent.width - 16; height: 1; color: Theme.surfaceHigh } }
         MenuEntry {
             label: "Open link"
@@ -47,6 +60,7 @@ Popup {
             visible: menu.link.length > 0
             onTriggered: { menu.terminal.copyText(menu.link); menu.close() }
         }
+        MenuEntry { label: "Settings"; shortcut: "Ctrl+,"; onTriggered: { menu.close(); menu.settingsRequested() } }
         MenuEntry {
             label: "Clear scrollback"
             enabled: !!menu.terminal && menu.terminal.scrollbackSize > 0

@@ -4,10 +4,25 @@
 #include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
+#include <QSGRendererInterface>
+#include <QSettings>
 #include <QTimer>
+
+#include "colorscheme.h"
+#include "config.h"
 
 int main(int argc, char *argv[])
 {
+    // See-through backgrounds (Settings → Background opacity) need an alpha channel
+    QQuickWindow::setDefaultAlphaBuffer(true);
+    // Settings → Drawing: the CPU renderer skips loading the GPU driver, which saves about
+    // 100 MB; a terminal redraws rarely, so it costs little. (QT_QUICK_BACKEND still wins.)
+    {
+        const QSettings prefs(QStringLiteral("terminaali"), QStringLiteral("terminaali"));
+        if (prefs.value(QStringLiteral("renderer")).toString() == QLatin1String("software")
+            && qEnvironmentVariableIsEmpty("QT_QUICK_BACKEND"))
+            QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+    }
     QGuiApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("terminaali"));
     app.setApplicationDisplayName(QStringLiteral("Terminaali"));
@@ -44,6 +59,12 @@ int main(int argc, char *argv[])
         dir = (cwd == QStringLiteral("/")) ? QDir::homePath() : cwd;
     }
 
+    // Shared with the theme and settings; their own module so Theme.qml needn't import Terminaali
+    ColorScheme scheme; // wallpaper colours, the same engine as Kansio, Kuva, Mittari and Muistio
+    Config config;
+    qmlRegisterSingletonInstance("TerminaaliCore", 1, 0, "ColorScheme", &scheme);
+    qmlRegisterSingletonInstance("TerminaaliCore", 1, 0, "Config", &config);
+
     QQmlApplicationEngine engine;
     // Interface files live inside the binary; make sure Qt looks there once installed.
     engine.addImportPath(QStringLiteral("qrc:/"));
@@ -68,7 +89,7 @@ int main(int argc, char *argv[])
         const int delay = qEnvironmentVariableIntValue("TERMINAALI_SNAPSHOT_DELAY");
         QTimer::singleShot(delay > 0 ? delay : 2500, window, [window, snapshot] {
             window->grabWindow().save(snapshot);
-            QCoreApplication::quit();
+            QCoreApplication::exit(0); // not quit(): that would ask the window, which may say no
         });
     }
     return app.exec();
