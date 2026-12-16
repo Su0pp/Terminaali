@@ -75,6 +75,9 @@ class TerminalView : public QQuickPaintedItem
     Q_PROPERTY(bool hasShellIntegration READ hasShellIntegration NOTIFY commandsChanged)
     Q_PROPERTY(QVariantList markers READ markers NOTIFY markersChanged) // prompts on screen: { y, status, index }
 
+    // Text from a saved session, shown before the shell starts (set once, at creation)
+    Q_PROPERTY(QString restoredContent MEMBER m_restoredContent NOTIFY programChanged)
+
     // Hint mode (Ctrl+Shift+H): letters on every link, path and hash on screen
     Q_PROPERTY(bool hintMode READ hintMode NOTIFY hintModeChanged)
     Q_PROPERTY(int hintCount READ hintCount NOTIFY hintModeChanged)
@@ -146,6 +149,9 @@ public:
     Q_INVOKABLE void resetZoom();
     Q_INVOKABLE QString liveDirectory(); // the shell's folder right now
     Q_INVOKABLE bool liveBusy();         // is a program other than the shell running, right now
+
+    // The last maxLines lines (scrollback and screen) as text with colour codes, for saving
+    Q_INVOKABLE QString saveContent(int maxLines) const;
 
     Q_INVOKABLE void startHints();
     Q_INVOKABLE void cancelHints();
@@ -390,6 +396,7 @@ private:
         HintKind kind;
         QString label;
     };
+    QString m_restoredContent;
     bool m_hintMode = false;
     std::vector<Hint> m_hints;
     QString m_hintTyped;

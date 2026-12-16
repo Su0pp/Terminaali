@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Window
 import Terminaali
 
 // One pane: a terminal on its own rounded card, with its scrollbar, search,
@@ -11,6 +12,7 @@ Item {
     property alias program: term.program
     property alias arguments: term.arguments
     property alias workingDirectory: term.workingDirectory
+    property alias restoredContent: term.restoredContent
     property bool shown: false    // its tab is the current one
     property bool focused: false  // the pane with the keyboard in its tab
     property bool single: true    // the only pane showing (no split, or zoomed)
@@ -115,7 +117,10 @@ Item {
         onFinished: session.closeRequested()
         shellIntegration: Prefs.shellIntegration
         onCommandFinished: (command, exitCode, seconds) => session.commandFinished(command, seconds, exitCode)
-        onActivity: if (!session.shown) session.hasActivity = true
+        onActivity: {
+            if (!session.shown) session.hasActivity = true
+            if (Window.window && Window.window.app) Window.window.app.markDirty()
+        }
         onBell: {
             if (session.shown) { if (Prefs.bellFlash) bellFlash.restart() }
             else session.hasBell = true

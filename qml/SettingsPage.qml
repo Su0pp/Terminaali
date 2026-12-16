@@ -342,6 +342,23 @@ Rectangle {
             }
 
             Group {
+                title: "Startup"
+                Row_ {
+                    title: "Bring back your windows, tabs and panes"
+                    subtitle: "When Terminaali starts on its own (not with a folder or command), it reopens what was open last time, "
+                              + "each pane with a shell in its folder. Programs that were running aren't started again."
+                    Switch { checked: Prefs.restoreSession; onToggled: Prefs.restoreSession = !Prefs.restoreSession }
+                }
+                Row_ {
+                    title: "With what was in each pane"
+                    subtitle: "The last 1 000 lines, colours included, so you can scroll back to them. "
+                              + "Kept in " + Config.sessionFile + ", which only you can read."
+                    opacity: Prefs.restoreSession ? 1 : 0.45
+                    Switch { checked: Prefs.restoreContent; onToggled: Prefs.restoreContent = !Prefs.restoreContent }
+                }
+            }
+
+            Group {
                 title: "Alerts"
                 Row_ {
                     title: "Ask before closing running programs"

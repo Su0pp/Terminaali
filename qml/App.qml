@@ -12,6 +12,8 @@ QtObject {
     property var startArguments: []
     property string startDirectory: ""
     property string homeDirectory: ""
+    property bool primary: true     // owns the saved session (a --new-process one doesn't)
+    property bool plainStart: true  // no folder or command was asked for: may restore
 
     // Ids for tabs and panes, unique across every window (notifications point at them)
     property int lastId: 0
@@ -23,8 +25,9 @@ QtObject {
     // a window made by createObject(null) with nothing referring to it can be collected.
     property var windows: []
 
-    function openWindow(directory, program, args) {
+    function openWindow(directory, program, args, restoreData) {
         const w = windowComponent.createObject(null, {
+            restoreData: restoreData || null,
             app: app,
             startDirectory: directory && directory.length > 0 ? directory : homeDirectory,
             startProgram: program || "",
@@ -32,7 +35,11 @@ QtObject {
             homeDirectory: homeDirectory
         })
         windows.push(w)
-        w.Component.destruction.connect(() => { windows = windows.filter(x => x !== w) })
+        w.Component.destruction.connect(() => {
+            windows = windows.filter(x => x !== w)
+            // A window closed while others stay open isn't brought back
+            if (windows.length > 0) saveSession()
+        })
         return w
     }
 
@@ -44,5 +51,59 @@ QtObject {
         function onWindowRequested(directory, program, args) { app.openWindow(directory, program, args) }
     }
 
-    Component.onCompleted: openWindow(startDirectory, startProgram, startArguments)
+    // ---- the saved session: ~/.local/state/terminaali/session.json
+
+    property bool dirty: false
+    function markDirty() { dirty = true }
+
+    // Once the program is on its way out, windows being torn down mustn't save over the
+    // session that was just written
+    property bool shuttingDown: false
+    property Connections quitting: Connections {
+        target: Qt.application
+        function onAboutToQuit() { app.shuttingDown = true }
+    }
+
+    function saveSession() {
+        if (!primary || shuttingDown) return
+        const list = []
+        for (const w of windows) {
+            const snap = w.snapshot()
+            if (snap && snap.tabs.length > 0) list.push(snap)
+        }
+        Config.saveSession(JSON.stringify({ version: 1, saved: new Date().toISOString(), windows: list }))
+        dirty = false
+    }
+
+    // Save every so often while things change, so a crash loses little
+    property Timer autosave: Timer {
+        interval: 20000
+        repeat: true
+        running: app.primary
+        onTriggered: if (app.dirty) app.saveSession()
+    }
+    // Logout or shutdown: save right now (C++ quits straight after)
+    property Connections terminating: Connections {
+        target: Config
+        function onTerminating() { app.saveSession(); app.shuttingDown = true }
+    }
+
+    function restoreSession() {
+        let data = null
+        try { data = JSON.parse(Config.loadSession()) } catch (e) { return false }
+        if (!data || !Array.isArray(data.windows) || data.windows.length === 0) return false
+        let opened = 0
+        for (const w of data.windows) {
+            if (!w || !Array.isArray(w.tabs) || w.tabs.length === 0) continue
+            openWindow(homeDirectory, "", [], w)
+            opened++
+        }
+        return opened > 0
+    }
+
+    Component.onCompleted: {
+        if (primary && plainStart && Prefs.restoreSession && restoreSession())
+            return
+        openWindow(startDirectory, startProgram, startArguments)
+    }
 }

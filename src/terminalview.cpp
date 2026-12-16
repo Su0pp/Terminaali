@@ -7,6 +7,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QDir>
+#include <QLocale>
 #include <QSysInfo>
 #include <QRegularExpression>
 #include <QUrl>
@@ -195,6 +196,11 @@ void TerminalView::startIfReady()
         return;
     m_started = true;
     updateGrid();
+    if (!m_restoredContent.isEmpty()) {
+        // What this pane showed last time, then a quiet note, then the new shell below
+        onReceived(m_restoredContent.toUtf8() + "\x1b[0m\r\n\x1b[3;90m  ⟲ Restored\x1b[0m\r\n\r\n");
+        m_restoredContent.clear();
+    }
     QList<QPair<QByteArray, QByteArray>> env;
     if (m_integrationEnabled && !s_integrationDir.isEmpty()) {
         // fish loads vendor_conf.d/terminaali.fish from here by itself; bash and zsh users
@@ -801,6 +807,93 @@ void TerminalView::clearScrollback()
     clearSelection();
     requestPaint();
     emit scrollChanged();
+}
+
+// ---------------------------------------------------------------- saving
+
+namespace {
+// SGR codes for a colour (default, one of the 256, or 24-bit)
+QByteArray sgrColor(const VTermColor &c, bool fg)
+{
+    if (fg ? VTERM_COLOR_IS_DEFAULT_FG(&c) : VTERM_COLOR_IS_DEFAULT_BG(&c))
+        return fg ? "39" : "49";
+    if (VTERM_COLOR_IS_INDEXED(&c)) {
+        const int i = c.indexed.idx;
+        if (i < 8)
+            return QByteArray::number((fg ? 30 : 40) + i);
+        if (i < 16)
+            return QByteArray::number((fg ? 90 : 100) + i - 8);
+        return (fg ? "38;5;" : "48;5;") + QByteArray::number(i);
+    }
+    return (fg ? "38;2;" : "48;2;") + QByteArray::number(c.rgb.red) + ';' + QByteArray::number(c.rgb.green)
+           + ';' + QByteArray::number(c.rgb.blue);
+}
+} // namespace
+
+QString TerminalView::saveContent(int maxLines) const
+{
+    // Up to (not including) the prompt the shell is showing now: the new shell draws its own
+    int end = int(m_sb.size()) + m_cursor.row; // exclusive
+    if (!m_commands.empty())
+        end = qMin(end, toVirt(m_commands.back().promptLine));
+    if (m_altScreen)
+        end = int(m_sb.size()); // a full-screen program's screen isn't worth keeping
+    while (end > 0 && lineText(end - 1).trimmed().isEmpty())
+        --end;
+    const int start = qMax(0, end - maxLines);
+
+    QByteArray out;
+    VTermScreenCell c;
+    QByteArray lastSgr = "0";
+    for (int v = start; v < end; ++v) {
+        // Find where the line's text (or coloured background) ends
+        int used = m_cols;
+        while (used > 0) {
+            readCell(v, used - 1, c);
+            if (c.chars[0] != 0 && c.chars[0] != ' ')
+                break;
+            if (!VTERM_COLOR_IS_DEFAULT_BG(&c.bg) || c.attrs.reverse)
+                break;
+            --used;
+        }
+        for (int col = 0; col < used; ++col) {
+            readCell(v, col, c);
+            if (c.chars[0] == 0xffffffffu)
+                continue; // right half of a wide character
+            QByteArray sgr = "0";
+            if (c.attrs.bold) sgr += ";1";
+            if (c.attrs.italic) sgr += ";3";
+            if (c.attrs.underline == 1) sgr += ";4";
+            else if (c.attrs.underline == 2) sgr += ";21";
+            else if (c.attrs.underline == 3) sgr += ";4:3";
+            if (c.attrs.reverse) sgr += ";7";
+            if (c.attrs.strike) sgr += ";9";
+            sgr += ';' + sgrColor(c.fg, true) + ';' + sgrColor(c.bg, false);
+            if (sgr != lastSgr) {
+                out += "\x1b[" + sgr + 'm';
+                lastSgr = sgr;
+            }
+            if (c.chars[0] == 0) {
+                out += ' ';
+            } else {
+                int n = 0;
+                while (n < VTERM_MAX_CHARS_PER_CELL && c.chars[n])
+                    ++n;
+                out += QString::fromUcs4(reinterpret_cast<const char32_t *>(c.chars), n).toUtf8();
+            }
+        }
+        // A wrapped line carries on without a line break, so it rewraps to the new width
+        if (v + 1 < end && !lineContinues(v + 1)) {
+            if (lastSgr != "0") {
+                out += "\x1b[0m";
+                lastSgr = "0";
+            }
+            out += "\r\n";
+        }
+    }
+    if (!out.isEmpty())
+        out += "\x1b[0m";
+    return QString::fromUtf8(out);
 }
 
 // ---------------------------------------------------------------- links and hints

@@ -14,6 +14,7 @@ class Config : public QObject
     Q_PROPERTY(QString path READ path CONSTANT)
     Q_PROPERTY(QString qtVersion READ qtVersion CONSTANT)
     Q_PROPERTY(QString version READ version CONSTANT)
+    Q_PROPERTY(QString sessionFile READ sessionPath CONSTANT)
 
 public:
     explicit Config(QObject *parent = nullptr);
@@ -27,12 +28,20 @@ public:
     // Give freed memory back to the system
     Q_INVOKABLE void trimMemory();
 
+    // The saved session (windows, tabs, panes) in ~/.local/state/terminaali/session.json
+    Q_INVOKABLE bool saveSession(const QString &json);
+    Q_INVOKABLE QString loadSession() const;
+    Q_INVOKABLE bool dirExists(const QString &path) const;
+    QString sessionPath() const;
+
     QString path() const { return m_settings.fileName(); }
     QString qtVersion() const;
     QString version() const;
 
 signals:
     void wasReset();
+    // The system asked Terminaali to quit (logout, shutdown, kill): save what's open now
+    void terminating();
 
 private:
     QSettings m_settings;

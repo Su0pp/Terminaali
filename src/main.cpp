@@ -15,7 +15,12 @@
 
 #include <QFile>
 #include <QFileInfo>
+#include <QSocketNotifier>
 #include <QStandardPaths>
+
+#include <csignal>
+#include <sys/socket.h>
+#include <unistd.h>
 
 // --help and --version answer without opening a window, so they also work over SSH
 static bool onlyAskingForInfo(int argc, char *argv[])
@@ -70,6 +75,7 @@ struct Request
     QString directory;
     QStringList command; // after -e
     bool newProcess = false;
+    bool plain = true; // no folder or command given: a start that may restore the last session
 };
 
 static Request readRequest(int argc, char *argv[])
@@ -82,13 +88,20 @@ static Request readRequest(int argc, char *argv[])
                 r.command << QString::fromLocal8Bit(argv[j]);
             break;
         }
+        if (a == QLatin1String("--new-process")) {
+            r.newProcess = true;
+            continue;
+        }
         if ((a == QLatin1String("-d") || a == QLatin1String("--working-directory")) && i + 1 < argc)
             r.directory = QString::fromLocal8Bit(argv[++i]);
         else if (a.startsWith(QLatin1String("--working-directory=")))
             r.directory = a.mid(20);
-        else if (a == QLatin1String("--new-process"))
-            r.newProcess = true;
+        else
+            continue;
+        r.plain = false; // a folder was asked for
     }
+    if (!r.command.isEmpty())
+        r.plain = false;
     if (r.directory.isEmpty()) {
         // Launched from another terminal or a file manager: start where we were started.
         // Launched from the desktop (cwd is /): start at home.
@@ -162,10 +175,10 @@ int main(int argc, char *argv[])
 
     TerminalView::setShellIntegrationDir(installShellIntegration());
 
-    // Later launches talk to this one
+    // Later launches talk to this one. The one that does also owns the saved session;
+    // a --new-process Terminaali leaves it alone.
     Instance instance;
-    if (single)
-        instance.listen();
+    const bool primary = single ? instance.listen() : !request.newProcess;
 
     // Shared with the theme and settings; their own module so Theme.qml needn't import Terminaali
     ColorScheme scheme; // wallpaper colours, the same engine as Kansio, Kuva, Mittari and Muistio
@@ -182,7 +195,26 @@ int main(int argc, char *argv[])
         {QStringLiteral("startArguments"), request.command.mid(1)},
         {QStringLiteral("startDirectory"), request.directory},
         {QStringLiteral("homeDirectory"), QDir::homePath()},
+        {QStringLiteral("primary"), primary},
+        {QStringLiteral("plainStart"), request.plain},
     });
+
+    // Logout, shutdown or `kill`: save the session, then go
+    static int signalPipe[2];
+    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, signalPipe) == 0) {
+        struct sigaction sa{};
+        sa.sa_handler = [](int) { char c = 1; (void)!::write(signalPipe[0], &c, 1); };
+        ::sigemptyset(&sa.sa_mask);
+        ::sigaction(SIGTERM, &sa, nullptr);
+        ::sigaction(SIGHUP, &sa, nullptr);
+        auto *notifier = new QSocketNotifier(signalPipe[1], QSocketNotifier::Read, &app);
+        QObject::connect(notifier, &QSocketNotifier::activated, &app, [&config] {
+            char c;
+            (void)!::read(signalPipe[1], &c, 1);
+            emit config.terminating(); // App.qml saves here, before we leave
+            QCoreApplication::exit(0);
+        });
+    }
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
                      [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
 #if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)

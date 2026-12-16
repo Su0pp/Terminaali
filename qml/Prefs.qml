@@ -26,6 +26,9 @@ QtObject {
     property string newTabDir: Config.value("newTabDir", "current")        // "current" | "home"
     property bool hideTabBar: Config.value("hideTabBar", false)            // while there's one tab
     property bool shellIntegration: Config.value("shellIntegration", true) // set up fish automatically
+    // Startup
+    property bool restoreSession: Config.value("restoreSession", true)     // bring back last time's windows
+    property bool restoreContent: Config.value("restoreContent", true)     // ...with what was in each pane
     // Windows (read at start-up)
     property bool singleInstance: Config.value("singleInstance", true)
     // Alerts
@@ -53,6 +56,8 @@ QtObject {
     onNewTabDirChanged: Config.setValue("newTabDir", newTabDir)
     onHideTabBarChanged: Config.setValue("hideTabBar", hideTabBar)
     onShellIntegrationChanged: Config.setValue("shellIntegration", shellIntegration)
+    onRestoreSessionChanged: Config.setValue("restoreSession", restoreSession)
+    onRestoreContentChanged: Config.setValue("restoreContent", restoreContent)
     onSingleInstanceChanged: Config.setValue("singleInstance", singleInstance)
     onConfirmCloseChanged: Config.setValue("confirmClose", confirmClose)
     onNotifyDoneChanged: Config.setValue("notifyDone", notifyDone)
@@ -86,6 +91,7 @@ QtObject {
         cursorStyle = 0; cursorBlink = true
         scrollback = 10000; wheelLines = 5
         shell = ""; newTabDir = "current"; hideTabBar = false; singleInstance = true; shellIntegration = true
+        restoreSession = true; restoreContent = true
         confirmClose = true; notifyDone = true; notifyAfter = 10; bellFlash = true
         renderer = "gpu"
     }

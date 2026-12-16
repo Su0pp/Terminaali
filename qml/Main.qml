@@ -17,6 +17,8 @@ Window {
     }
 
     property var app: null           // App.qml: opens windows, hands out ids
+    property var restoreData: null   // a window from the saved session, to rebuild
+    property bool emptied: false     // its last tab was closed: nothing to bring back
     property string startProgram: ""
     property var startArguments: []
     property string startDirectory: ""
@@ -92,6 +94,7 @@ Window {
     function changed() {
         version++
         layout()
+        if (app) app.markDirty()
     }
 
     // ---------------------------------------------------------------- tabs and panes
@@ -103,7 +106,7 @@ Window {
         return d.length > 0 ? d : startDirectory
     }
 
-    function makeSession(directory, program, args) {
+    function makeSession(directory, program, args, restoredContent) {
         const uid = app.allocId()
         if (!program) {
             const sh = Prefs.shellCommand()
@@ -115,7 +118,8 @@ Window {
             program: program || "",
             arguments: args || [],
             workingDirectory: directory,
-            homeDirectory: homeDirectory
+            homeDirectory: homeDirectory,
+            restoredContent: restoredContent || ""
         })
         sessions[uid] = s
         return uid
@@ -191,7 +195,13 @@ Window {
     function removeTab(tabId) {
         const i = indexOfTab(tabId)
         if (i < 0) return
-        if (tabs.count === 1) { closeWindow(); return }
+        if (tabs.count === 1) {
+            // The last tab: this window ends, and isn't one to bring back next time
+            emptied = true
+            if (app) app.saveSession()
+            closeWindow()
+            return
+        }
         if (tabId === currentTab)
             currentTab = tabs.get(i + 1 < tabs.count ? i + 1 : i - 1).uid
         tabs.remove(i)
@@ -256,7 +266,9 @@ Window {
                 return
             }
         }
-        // Gone for good: destroying the window hangs up its shells and frees its memory
+        // Gone for good: destroying the window hangs up its shells and frees its memory.
+        // The last window open is saved first, so it comes back next time.
+        if (app && app.windows.length === 1 && !emptied) app.saveSession()
         quitting = true
         Qt.callLater(window.destroy)
     }
@@ -900,8 +912,68 @@ Window {
     // Hand memory freed by closed panes back to the system (glibc keeps it otherwise)
     Timer { id: trimLater; interval: 2000; onTriggered: Config.trimMemory() }
 
+    // ---------------------------------------------------------------- saving and restoring
+
+    // This window as plain data: size, tabs, how they're split, each pane's folder and text
+    function snapshot() {
+        if (emptied) return null
+        const out = { width: window.width, height: window.height, current: Math.max(0, indexOfTab(currentTab)), tabs: [] }
+        for (let i = 0; i < tabs.count; ++i) {
+            const t = tabs.get(i)
+            const tree = trees[t.uid]
+            if (!tree) continue
+            const order = leaves(tree)
+            out.tabs.push({
+                title: t.customTitle,
+                zoomed: !!zoomedOf[t.uid],
+                focus: Math.max(0, order.indexOf(focusOf[t.uid])),
+                tree: saveNode(tree)
+            })
+        }
+        return out
+    }
+    function saveNode(node) {
+        if (node.leaf !== undefined) {
+            const s = sessions[node.leaf]
+            return { leaf: {
+                dir: s ? s.term.liveDirectory() : homeDirectory,
+                content: s && Prefs.restoreContent ? s.term.saveContent(1000) : ""
+            } }
+        }
+        return { dir: node.dir, ratio: node.ratio, a: saveNode(node.a), b: saveNode(node.b) }
+    }
+
+    // ...and back. Programs that were running aren't started again: each pane gets a shell
+    // in its folder, with its old text above.
+    function loadNode(node) {
+        if (node.leaf !== undefined) {
+            const dir = Config.dirExists(node.leaf.dir) ? node.leaf.dir : homeDirectory
+            return { leaf: makeSession(dir, "", [], node.leaf.content || "") }
+        }
+        return { id: nextSplitId++, dir: node.dir === "v" ? "v" : "h",
+                 ratio: Math.max(0.12, Math.min(0.88, Number(node.ratio) || 0.5)),
+                 a: loadNode(node.a), b: loadNode(node.b) }
+    }
+    function restore(data) {
+        if (data.width > 200 && data.height > 150) { window.width = data.width; window.height = data.height }
+        for (const t of data.tabs || []) {
+            if (!t.tree) continue
+            const tabId = app.allocId()
+            trees[tabId] = loadNode(t.tree)
+            const order = leaves(trees[tabId])
+            focusOf[tabId] = order[Math.max(0, Math.min(order.length - 1, t.focus || 0))]
+            zoomedOf[tabId] = !!t.zoomed && order.length > 1
+            tabs.append({ uid: tabId, customTitle: t.title || "" })
+        }
+        if (tabs.count === 0) return false
+        currentTab = tabs.get(Math.max(0, Math.min(tabs.count - 1, data.current || 0))).uid
+        changed()
+        return true
+    }
+
     Component.onCompleted: {
-        newTab(startDirectory, startProgram, startArguments)
+        if (!(restoreData && restore(restoreData)))
+            newTab(startDirectory, startProgram, startArguments)
         trimLater.interval = 4000 // and once start-up has settled
         trimLater.restart()
     }

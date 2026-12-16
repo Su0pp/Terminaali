@@ -56,6 +56,8 @@ selection, and Powerline and block characters that line up exactly.
 - One process for all windows: launching Terminaali again opens a window in the running one,
   so each extra window costs a few MB instead of a whole process
 - The tab bar can hide itself while a window has only one tab
+- Windows, tabs and split panes come back next time, each pane in its folder and with
+  its last 1 000 lines of text, colours included; saved as you go and on logout
 
 **Desktop integration**
 - Desktop notifications when a long command finishes in the background; click one to jump to that pane
@@ -222,6 +224,7 @@ are saved in `~/.config/terminaali/terminaali.conf`.
 | Cursor | Block, bar or underline; blinking (programs like vim can still change it) |
 | Scrolling | Scrollback length, wheel speed |
 | Shell, tabs and windows | Shell command (empty means your login shell; arguments allowed, like `fish -l`); shell integration; hide the tab bar with one tab; one process for all windows; whether new tabs start in the current folder or at home |
+| Startup | Bring back last time's windows, tabs and panes; with what was in each pane |
 | Alerts | Ask before closing running programs; notify when long commands finish, and after how long; flash on bell |
 | Performance | Draw with the GPU or the CPU (takes effect after a restart) |
 
@@ -245,6 +248,18 @@ and OSC 7 sequences, so a prompt or shell that already sends them works too.
 
 The scripts are written to `~/.local/share/terminaali/shell-integration` when Terminaali
 starts, and only act inside Terminaali. The setting turns off the automatic setup for fish.
+
+### Restoring windows, tabs and panes
+
+When Terminaali starts without a folder or command (from your app launcher or a keybind),
+it reopens the windows that were open last time. Tabs keep their names and splits, and
+each pane gets a shell in the folder it was in, with its old text above it. Programs that
+were running aren't started again.
+
+The session is saved to `~/.local/state/terminaali/session.json` (readable only by you)
+while you work, when the last window closes, and when you log out or shut down. A window
+you close while others stay open isn't brought back, and closing every tab yourself means
+the next start is a fresh window. Both parts can be turned off in the settings.
 
 ### Colours from your wallpaper
 
