@@ -6,6 +6,9 @@
 #include <QTimer>
 #include <QVariantList>
 
+#include <deque>
+#include <vector>
+
 extern "C" {
 #include <vterm.h>
 }
@@ -41,6 +44,22 @@ class TerminalView : public QQuickPaintedItem
     Q_PROPERTY(int rows READ rows NOTIFY gridChanged)
     Q_PROPERTY(qreal cellWidth READ cellWidth NOTIFY gridChanged)
     Q_PROPERTY(qreal cellHeight READ cellHeight NOTIFY gridChanged)
+    Q_PROPERTY(QColor selectionColor MEMBER m_selColor NOTIFY colorsChanged)
+    Q_PROPERTY(QColor linkColor MEMBER m_linkColor NOTIFY colorsChanged)
+
+    // Scrollback. scrollPosition is how many lines back from the bottom we are (0 = live).
+    Q_PROPERTY(int scrollbackLimit MEMBER m_sbLimit NOTIFY scrollChanged)
+    Q_PROPERTY(int scrollbackSize READ scrollbackSize NOTIFY scrollChanged)
+    Q_PROPERTY(qreal scrollPosition READ scrollPosition NOTIFY scrollChanged)
+    Q_PROPERTY(bool altScreen READ altScreen NOTIFY scrollChanged)
+    Q_PROPERTY(bool hasSelection READ hasSelection NOTIFY selectionChanged)
+    Q_PROPERTY(QString hoveredLink READ hoveredLink NOTIFY hoveredLinkChanged)
+
+    // What's going on inside: the program in front, the shell's folder, and
+    // whether something other than the shell is running
+    Q_PROPERTY(QString foregroundProcess READ foregroundProcess NOTIFY processInfoChanged)
+    Q_PROPERTY(QString currentDirectory READ currentDirectory NOTIFY processInfoChanged)
+    Q_PROPERTY(bool busy READ busy NOTIFY processInfoChanged)
 
 public:
     explicit TerminalView(QQuickItem *parent = nullptr);
@@ -68,7 +87,28 @@ public:
     qreal cellWidth() const { return m_cellW; }
     qreal cellHeight() const { return m_cellH; }
 
+    int scrollbackSize() const { return int(m_sb.size()); }
+    qreal scrollPosition() const { return m_scrollPos; }
+    bool altScreen() const { return m_altScreen; }
+    bool hasSelection() const { return m_selActive && m_selStart != m_selEnd; }
+    QString hoveredLink() const { return m_link.url; }
+    QString foregroundProcess() const { return m_fgProcess; }
+    QString currentDirectory() const { return m_cwd; }
+    bool busy() const { return m_busy; }
+
     Q_INVOKABLE void paste();
+    Q_INVOKABLE void pasteSelection(); // middle-click: the primary selection
+    Q_INVOKABLE void copy();
+    Q_INVOKABLE void copyText(const QString &text);
+    Q_INVOKABLE void selectAll();
+    Q_INVOKABLE void clearSelection();
+    Q_INVOKABLE QString selectedText() const;
+    Q_INVOKABLE void clearScrollback();
+    Q_INVOKABLE void scrollTo(qreal linesBack, bool animate = false);
+    Q_INVOKABLE void scrollBy(qreal lines); // positive = back in history
+    Q_INVOKABLE void scrollToBottom() { scrollTo(0, true); }
+    Q_INVOKABLE void resetZoom();
+    Q_INVOKABLE QString liveDirectory(); // the shell's folder right now
     Q_INVOKABLE void sendText(const QString &text);
     Q_INVOKABLE void zoom(int steps);
 
@@ -81,6 +121,13 @@ signals:
     void gridChanged();
     void finished(int exitCode);
     void bell();
+    void scrollChanged();
+    void selectionChanged();
+    void hoveredLinkChanged();
+    void contextMenuRequested(qreal x, qreal y);
+    void zoomed();
+    void activity(); // new output arrived
+    void processInfoChanged();
 
 protected:
     void componentComplete() override;
@@ -92,6 +139,8 @@ protected:
     void mouseReleaseEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
     void hoverMoveEvent(QHoverEvent *event) override;
+    void hoverLeaveEvent(QHoverEvent *event) override;
+    void mouseDoubleClickEvent(QMouseEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
     bool event(QEvent *e) override;
 
@@ -102,6 +151,55 @@ private:
     static int cbSetTermProp(VTermProp prop, VTermValue *val, void *user);
     static int cbBell(void *user);
     static void cbOutput(const char *s, size_t len, void *user);
+    static int cbPushLine(int cols, const VTermScreenCell *cells, void *user);
+    static int cbPopLine(int cols, VTermScreenCell *cells, void *user);
+    static int cbClearScrollback(void *user);
+
+public:
+    // A cell kept in the scrollback, smaller than libvterm's own
+    struct SbCell
+    {
+        uint32_t ch = 0;
+        uint32_t combining = 0;
+        VTermColor fg, bg;
+        VTermScreenCellAttrs attrs;
+        int8_t width = 1;
+    };
+    struct SbLine
+    {
+        std::vector<SbCell> cells;
+        bool wraps = false; // text carries on in the next line
+    };
+    // A position between cells: line counts from the very first line ever kept
+    struct Pos
+    {
+        qint64 line = 0;
+        int col = 0;
+        bool operator<(const Pos &o) const { return line < o.line || (line == o.line && col < o.col); }
+        bool operator==(const Pos &o) const { return line == o.line && col == o.col; }
+        bool operator!=(const Pos &o) const { return !(*this == o); }
+        bool operator<=(const Pos &o) const { return !(o < *this); }
+    };
+
+private:
+    // Lines: "virtual" index 0 = oldest scrollback line, sb.size() = top screen row
+    qint64 toAbs(int virt) const { return m_dropped + virt; }
+    int toVirt(qint64 abs) const { return int(abs - m_dropped); }
+    int totalLines() const { return int(m_sb.size()) + m_rows; }
+    qreal topVirtual() const { return m_sb.size() - m_scrollPos; }
+    void readCell(int virt, int col, VTermScreenCell &out) const;
+    bool lineContinues(int virt) const; // is virt a wrapped continuation of virt-1
+    QString lineText(int virt, std::vector<int> *colOfChar = nullptr) const;
+    Pos posAt(const QPointF &p, bool roundToBoundary) const;
+    void wordBounds(qint64 absLine, int col, Pos &start, Pos &end) const;
+    void updateSelection(const Pos &head);
+    bool isSelected(qint64 abs, int col) const;
+    void copyTo(int mode);
+    void setScrollPos(qreal pos);
+    void stepScroll();
+    void updateLink(const QPointF &p);
+    void snapToBottom();
+    void refreshProcessInfo();
 
     void startIfReady();
     void updateFontMetrics();
@@ -154,6 +252,42 @@ private:
     bool m_reverseScreen = false;
     int m_mouseButtons = 0;
     qreal m_wheelAccum = 0;
+
+    // Scrollback
+    std::deque<SbLine> m_sb;
+    qint64 m_dropped = 0; // lines thrown away off the top of a full scrollback
+    int m_sbLimit = 10000;
+    qreal m_scrollPos = 0;
+    qreal m_scrollTarget = 0;
+    QTimer m_scrollTimer;
+
+    // Selection
+    enum SelMode { SelChars, SelWords, SelLines };
+    bool m_selActive = false;
+    bool m_selecting = false;
+    SelMode m_selMode = SelChars;
+    Pos m_anchorStart, m_anchorEnd; // what the first click covered
+    Pos m_selStart, m_selEnd;
+    QPointF m_pressPos;
+    QPointF m_lastMouse;
+    qint64 m_lastClickTime = 0;
+    int m_clickCount = 0;
+    QTimer m_autoScroll;
+    QColor m_selColor{0x33, 0x46, 0x7c};
+
+    // Link under the mouse
+    struct Link
+    {
+        QString url;
+        Pos start, end;
+    } m_link;
+    QColor m_linkColor{0x7a, 0xa2, 0xf7};
+    qreal m_defaultFontSize = -1;
+
+    QTimer m_infoTimer;
+    QString m_fgProcess;
+    QString m_cwd;
+    bool m_busy = false;
 
     QString m_title;
     QByteArray m_titleBuf;

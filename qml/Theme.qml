@@ -18,6 +18,8 @@ QtObject {
     readonly property color yellow: "#e0af68"
     readonly property color red: "#f7768e"
     readonly property color orange: "#ff9e64"
+    readonly property color primaryContainer: "#2e3c64"
+    readonly property color selection: "#33467c"
 
     // Terminal palette: black red green yellow blue magenta cyan white, then bright
     readonly property var ansi: [

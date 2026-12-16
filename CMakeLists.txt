@@ -25,6 +25,11 @@ qt_add_qml_module(terminaali
         qml/Main.qml
         qml/Theme.qml
         qml/Cookie.qml
+        qml/ContextMenu.qml
+        qml/MenuEntry.qml
+        qml/TabMenu.qml
+        qml/TabStrip.qml
+        qml/Session.qml
 )
 
 # The app icon, built in for the window icon (also installed to the icon theme below)

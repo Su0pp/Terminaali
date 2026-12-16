@@ -51,6 +51,7 @@ int main(int argc, char *argv[])
         {QStringLiteral("startProgram"), command.value(0)},
         {QStringLiteral("startArguments"), command.mid(1)},
         {QStringLiteral("startDirectory"), QDir(dir).absolutePath()},
+        {QStringLiteral("homeDirectory"), QDir::homePath()},
     });
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
                      [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);

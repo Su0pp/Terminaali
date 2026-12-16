@@ -170,6 +170,11 @@ void Pty::onWritable()
         m_writeNotifier->setEnabled(false);
 }
 
+pid_t Pty::foregroundProcessGroup() const
+{
+    return m_fd >= 0 ? ::tcgetpgrp(m_fd) : -1;
+}
+
 void Pty::resize(int cols, int rows, int pixelWidth, int pixelHeight)
 {
     if (m_fd < 0)

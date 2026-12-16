@@ -23,6 +23,7 @@ public:
     void resize(int cols, int rows, int pixelWidth, int pixelHeight);
     bool isRunning() const { return m_pid > 0 && !m_exited; }
     pid_t pid() const { return m_pid; }
+    pid_t foregroundProcessGroup() const;
 
     static QString userShell();
 
