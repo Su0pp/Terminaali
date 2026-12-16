@@ -21,7 +21,8 @@ Item {
     signal closeRequested
     signal contextMenuRequested(real x, real y)
     signal focusRequested
-    signal commandFinished(string name, real seconds)
+    // exitCode is -1 when unknown (no shell integration: only "the program in front went away")
+    signal commandFinished(string name, real seconds, int exitCode)
     signal dragMoved(real x, real y) // window coordinates
     signal dragEnded
     property bool canDrag: false     // set by Main: there's somewhere to move it
@@ -74,7 +75,9 @@ Item {
                 session.busySince = Date.now()
                 session.busyName = term.foregroundProcess
             } else if (!term.busy && session.wasBusy) {
-                session.commandFinished(session.busyName, (Date.now() - session.busySince) / 1000)
+                // With shell integration the shell reports this itself, exit status and all
+                if (!term.hasShellIntegration)
+                    session.commandFinished(session.busyName, (Date.now() - session.busySince) / 1000, -1)
             } else if (term.busy && term.foregroundProcess.length > 0) {
                 session.busyName = term.foregroundProcess
             }
@@ -105,9 +108,13 @@ Item {
         cursorTextColor: Theme.base
         ansiColors: Prefs.ansi
         selectionColor: Theme.selection
+        hintColor: Theme.yellow
+        onHintUsed: (message) => { toast.text = message; toastTimer.restart() }
         linkColor: Theme.blue
 
         onFinished: session.closeRequested()
+        shellIntegration: Prefs.shellIntegration
+        onCommandFinished: (command, exitCode, seconds) => session.commandFinished(command, seconds, exitCode)
         onActivity: if (!session.shown) session.hasActivity = true
         onBell: {
             if (session.shown) { if (Prefs.bellFlash) bellFlash.restart() }
@@ -138,6 +145,61 @@ Item {
         border.color: Theme.withAlpha(Theme.blue, 0.55)
         opacity: !session.single && session.focused ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: Theme.medium } }
+    }
+
+    // Shell integration: a mark beside each command's prompt, coloured by how it went.
+    // Click one to select that command's output.
+    Repeater {
+        model: term.markers
+        delegate: Item {
+            id: mark
+            required property var modelData
+            x: term.x - (session.single ? 11 : 9)
+            y: term.y + modelData.y
+            width: 8
+            height: term.cellHeight
+            z: 4
+            visible: modelData.y >= -2 && modelData.y < term.height - 2
+            readonly property color tint: modelData.status === "failed" ? Theme.red
+                                        : modelData.status === "running" ? Theme.blue
+                                        : modelData.status === "ok" ? Theme.green : Theme.outline
+            Rectangle {
+                anchors.centerIn: parent
+                width: markArea.containsMouse ? 6 : 4
+                height: parent.height - 4
+                radius: width / 2
+                color: mark.tint
+                opacity: mark.modelData.status === "ok" && !markArea.containsMouse ? 0.55 : 1
+                Behavior on width { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutBack } }
+            }
+            MouseArea {
+                id: markArea
+                anchors.fill: parent
+                anchors.margins: -3
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: { term.selectCommandOutput(mark.modelData.index); term.forceActiveFocus() }
+            }
+            // What the mark means, on hover
+            Rectangle {
+                visible: markArea.containsMouse
+                x: parent.width + 6
+                anchors.verticalCenter: parent.verticalCenter
+                width: tip.implicitWidth + 20; height: 26
+                radius: 13
+                color: Theme.surfaceHigh
+                Text {
+                    id: tip
+                    anchors.centerIn: parent
+                    text: (mark.modelData.status === "failed" ? "Failed, exit " + mark.modelData.exitCode
+                          : mark.modelData.status === "running" ? "Running"
+                          : mark.modelData.status === "ok" ? "Succeeded" : "Finished")
+                          + " · click to select the output"
+                    color: Theme.text
+                    font { family: Theme.uiFont; pixelSize: 12 }
+                }
+            }
+        }
     }
 
     // Bell: a brief yellow outline around the pane
@@ -293,6 +355,54 @@ Item {
             cursorShape: Qt.PointingHandCursor
             onClicked: { term.scrollToBottom(); term.forceActiveFocus() }
         }
+    }
+
+    // Hint mode: how it works, at the bottom while it's on
+    Rectangle {
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 14 }
+        height: 34
+        width: hintRow.implicitWidth + 32
+        radius: 17
+        color: Theme.surfaceHigh
+        border.width: 1
+        border.color: Theme.withAlpha(Theme.yellow, 0.5)
+        opacity: term.hintMode ? 1 : 0
+        scale: term.hintMode ? 1 : 0.9
+        visible: opacity > 0
+        z: 6
+        Behavior on opacity { NumberAnimation { duration: Theme.fast } }
+        Behavior on scale { NumberAnimation { duration: Theme.medium; easing.type: Easing.OutBack; easing.overshoot: 1.5 } }
+        Row {
+            id: hintRow
+            anchors.centerIn: parent
+            spacing: 14
+            Text { text: term.hintCount + (term.hintCount === 1 ? " pick" : " picks"); color: Theme.yellow; font { family: Theme.uiFont; pixelSize: 12; weight: Font.DemiBold } }
+            Text { text: "letter: open"; color: Theme.subtext; font { family: Theme.uiFont; pixelSize: 12 } }
+            Text { text: "Shift+letter: copy"; color: Theme.subtext; font { family: Theme.uiFont; pixelSize: 12 } }
+            Text { text: "Esc: cancel"; color: Theme.muted; font { family: Theme.uiFont; pixelSize: 12 } }
+        }
+    }
+
+    // What a hint did ("Copied …", "Opening …")
+    Rectangle {
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 14 }
+        height: 34
+        width: Math.min(toast.implicitWidth + 32, session.width - 40)
+        radius: 17
+        color: Theme.surfaceHigh
+        opacity: toastTimer.running && !term.hintMode ? 1 : 0
+        visible: opacity > 0
+        z: 6
+        Behavior on opacity { NumberAnimation { duration: Theme.medium } }
+        Text {
+            id: toast
+            anchors.centerIn: parent
+            width: Math.min(implicitWidth, session.width - 72)
+            elide: Text.ElideMiddle
+            color: Theme.text
+            font { family: Theme.uiFont; pixelSize: 12 }
+        }
+        Timer { id: toastTimer; interval: 1600 }
     }
 
     // Link under the mouse, browser-style

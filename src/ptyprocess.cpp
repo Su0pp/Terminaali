@@ -45,7 +45,7 @@ QString Pty::userShell()
 }
 
 bool Pty::start(const QString &program, const QStringList &args, const QString &workDir,
-                int cols, int rows)
+                int cols, int rows, const QList<QPair<QByteArray, QByteArray>> &extraEnv)
 {
     const QString prog = program.isEmpty() ? userShell() : program;
 
@@ -76,6 +76,9 @@ bool Pty::start(const QString &program, const QStringList &args, const QString &
         ::setenv("TERM", "xterm-256color", 1);
         ::setenv("COLORTERM", "truecolor", 1);
         ::setenv("TERM_PROGRAM", "Terminaali", 1);
+        ::setenv("TERM_PROGRAM_VERSION", PROJECT_VERSION_STRING, 1);
+        for (const auto &kv : extraEnv)
+            ::setenv(kv.first.constData(), kv.second.constData(), 1);
         ::unsetenv("COLUMNS");
         ::unsetenv("LINES");
         if (::chdir(dir.constData()) != 0)

@@ -34,7 +34,16 @@ selection, and Powerline and block characters that line up exactly.
 - Select by dragging, double-click for words, triple-click for lines; wrapped lines copy as one line
 - Middle-click pastes the selection, here and in other apps
 - Search the scrollback with match highlighting and a match count
-- Links are underlined on hover and open with Ctrl+click
+- Links are underlined on hover and open with Ctrl+click, including the real hyperlinks
+  programs print (OSC 8), such as `ls --hyperlink` or compiler messages
+- Hint mode puts a letter on every link, file path and git hash on screen: type it to
+  open, or Shift and the letter to copy
+
+**Shell integration**
+- A mark beside each command, green when it succeeded and red when it failed
+- Jump between prompts, and select or copy a command's output in one go
+- Notifications say whether a long command succeeded, with its exit status
+- Automatic for fish; one line in `~/.bashrc` or `~/.zshrc` for bash and zsh
 
 **Tabs and split panes**
 - Tabs you can drag to reorder, rename, and scroll through when there are many
@@ -153,9 +162,12 @@ turned off in the settings.
 | Ctrl+Shift+C / Ctrl+Shift+V | Copy / paste (Shift+Insert pastes too) |
 | Ctrl+Shift+A | Select all |
 | Ctrl+Shift+F | Search the scrollback (Enter: older match, Shift+Enter: newer, Esc: close) |
+| Ctrl+Shift+H | Hint mode: type a label to open that link or file, Shift+label to copy, Esc to cancel |
 | Ctrl+= / Ctrl+- / Ctrl+0 | Bigger / smaller / normal text (or Ctrl+wheel) |
 | Shift+PageUp / Shift+PageDown | Scroll back / forward a page |
-| Ctrl+Shift+Up / Down / Home / End | Scroll a line, or to the top or bottom |
+| Ctrl+Shift+Up / Down | Jump to the previous / next prompt (with shell integration; otherwise scroll a line) |
+| Ctrl+Shift+G | Select the last command's output (with shell integration) |
+| Ctrl+Shift+Home / End | Scroll to the top or bottom |
 | Ctrl+, | Settings |
 
 | Mouse | Action |
@@ -163,6 +175,7 @@ turned off in the settings.
 | Drag, double-click, triple-click | Select characters, words, lines; Shift+click extends |
 | Middle-click | Paste the selection |
 | Ctrl+click | Open a link |
+| Click the mark beside a command | Select its output (with shell integration) |
 | Right-click | Menu |
 | Shift + any of the above | Select text in programs that use the mouse (htop, vim) |
 
@@ -208,9 +221,30 @@ are saved in `~/.config/terminaali/terminaali.conf`.
 | Text | Font, size, line height |
 | Cursor | Block, bar or underline; blinking (programs like vim can still change it) |
 | Scrolling | Scrollback length, wheel speed |
-| Shell, tabs and windows | Shell command (empty means your login shell; arguments allowed, like `fish -l`); hide the tab bar with one tab; one process for all windows; whether new tabs start in the current folder or at home |
+| Shell, tabs and windows | Shell command (empty means your login shell; arguments allowed, like `fish -l`); shell integration; hide the tab bar with one tab; one process for all windows; whether new tabs start in the current folder or at home |
 | Alerts | Ask before closing running programs; notify when long commands finish, and after how long; flash on bell |
 | Performance | Draw with the GPU or the CPU (takes effect after a restart) |
+
+### Shell integration
+
+Shell integration lets your shell tell Terminaali where each prompt, command and output
+starts, and how each command ended. This gives you the marks beside commands, prompt
+jumping, output selection and exit status in notifications. It uses the standard OSC 133
+and OSC 7 sequences, so a prompt or shell that already sends them works too.
+
+- **fish:** automatic. Terminaali adds its script folder to `XDG_DATA_DIRS` for the shells
+  it starts, and fish loads `fish/vendor_conf.d/terminaali.fish` from there.
+- **bash:** add this line to the end of `~/.bashrc`:
+  ```sh
+  [ -n "$TERMINAALI_SHELL_INTEGRATION" ] && source "$TERMINAALI_SHELL_INTEGRATION/terminaali.bash"
+  ```
+- **zsh:** add this line to the end of `~/.zshrc`:
+  ```sh
+  [ -n "$TERMINAALI_SHELL_INTEGRATION" ] && source "$TERMINAALI_SHELL_INTEGRATION/terminaali.zsh"
+  ```
+
+The scripts are written to `~/.local/share/terminaali/shell-integration` when Terminaali
+starts, and only act inside Terminaali. The setting turns off the automatic setup for fish.
 
 ### Colours from your wallpaper
 
@@ -233,6 +267,8 @@ option by writing that file.
 |---|---|
 | `QT_QUICK_BACKEND=software` | Draw with the CPU regardless of the setting |
 | `TERM`, `COLORTERM`, `TERM_PROGRAM` | Set for programs to `xterm-256color`, `truecolor` and `Terminaali` |
+| `TERM_PROGRAM_VERSION` | Set for programs to Terminaali's version |
+| `TERMINAALI_SHELL_INTEGRATION` | Set for programs to the folder with the shell integration scripts |
 
 ## Project layout
 
@@ -252,7 +288,9 @@ qml/
   TabStrip.qml       the tab bar
   SettingsPage.qml   settings, with Switch, Segmented and ValueSlider controls
   Theme.qml, Prefs.qml
-data/terminaali.svg  icon
+data/
+  terminaali.svg     icon
+  shell-integration/ scripts for fish, bash and zsh
 ```
 
 ## Credits

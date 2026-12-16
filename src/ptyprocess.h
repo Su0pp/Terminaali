@@ -18,7 +18,7 @@ public:
 
     // program empty = the user's shell. Returns false if the fork failed.
     bool start(const QString &program, const QStringList &args, const QString &workDir,
-               int cols, int rows);
+               int cols, int rows, const QList<QPair<QByteArray, QByteArray>> &extraEnv = {});
     void write(const char *data, size_t len);
     void resize(int cols, int rows, int pixelWidth, int pixelHeight);
     bool isRunning() const { return m_pid > 0 && !m_exited; }

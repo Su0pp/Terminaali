@@ -33,6 +33,7 @@ Popup {
     signal moveToNewTabRequested
     signal settingsRequested
     property int paneUid: -1
+    property int commandIndex: -1 // shell integration: the command right-clicked on
     property int panes: 1
     contentItem: Column {
         spacing: 2
@@ -50,12 +51,23 @@ Popup {
         }
         MenuEntry { label: "Paste"; shortcut: "Ctrl+Shift+V"; onTriggered: { menu.terminal.paste(); menu.close() } }
         MenuEntry { label: "Select all"; shortcut: "Ctrl+Shift+A"; onTriggered: { menu.terminal.selectAll(); menu.close() } }
+        MenuEntry {
+            label: "Copy this command's output"
+            visible: menu.commandIndex >= 0 && !!menu.terminal && menu.terminal.commandOutput(menu.commandIndex).length > 0
+            onTriggered: { menu.terminal.copyText(menu.terminal.commandOutput(menu.commandIndex)); menu.close() }
+        }
+        MenuEntry {
+            label: "Copy this command"
+            visible: menu.commandIndex >= 0 && !!menu.terminal && menu.terminal.commandText(menu.commandIndex).length > 0
+            onTriggered: { menu.terminal.copyText(menu.terminal.commandText(menu.commandIndex)); menu.close() }
+        }
         MenuEntry { label: "Search"; shortcut: "Ctrl+Shift+F"; onTriggered: { menu.close(); menu.searchRequested() } }
+        MenuEntry { label: "Pick with hints"; shortcut: "Ctrl+Shift+H"; onTriggered: { menu.close(); menu.terminal.forceActiveFocus(); menu.terminal.startHints() } }
         Item { width: parent.width; height: 9; Rectangle { anchors.centerIn: parent; width: parent.width - 16; height: 1; color: Theme.surfaceHigh } }
         MenuEntry {
             label: "Open link"
             visible: menu.link.length > 0
-            onTriggered: { Qt.openUrlExternally(menu.link.startsWith("www.") ? "https://" + menu.link : menu.link); menu.close() }
+            onTriggered: { menu.terminal.openLink(menu.link); menu.close() }
         }
         MenuEntry {
             label: "Copy link"

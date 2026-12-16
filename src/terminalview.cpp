@@ -6,6 +6,8 @@
 #include <QDesktopServices>
 #include <QFile>
 #include <QFileInfo>
+#include <QDir>
+#include <QSysInfo>
 #include <QRegularExpression>
 #include <QUrl>
 #include <QFontMetricsF>
@@ -64,6 +66,8 @@ struct Cell
 
 } // namespace
 
+QString TerminalView::s_integrationDir;
+
 TerminalView::TerminalView(QQuickItem *parent)
     : QQuickPaintedItem(parent)
 {
@@ -102,6 +106,14 @@ TerminalView::TerminalView(QQuickItem *parent)
         return cb;
     }();
     vterm_screen_set_callbacks(m_screen, &callbacks, this);
+    // Codes libvterm doesn't know itself come here: shell integration (OSC 133, OSC 7)
+    static VTermStateFallbacks fallbacks = [] {
+        VTermStateFallbacks fb;
+        std::memset(&fb, 0, sizeof fb);
+        fb.osc = &TerminalView::cbOsc;
+        return fb;
+    }();
+    vterm_state_set_unrecognised_fallbacks(m_state, &fallbacks, this);
     vterm_screen_set_damage_merge(m_screen, VTERM_DAMAGE_SCREEN);
     vterm_screen_enable_altscreen(m_screen, 1);
     vterm_screen_enable_reflow(m_screen, true); // rewrap lines when the width changes
@@ -183,7 +195,18 @@ void TerminalView::startIfReady()
         return;
     m_started = true;
     updateGrid();
-    if (!m_pty->start(m_program, m_arguments, m_workDir, m_cols, m_rows)) {
+    QList<QPair<QByteArray, QByteArray>> env;
+    if (m_integrationEnabled && !s_integrationDir.isEmpty()) {
+        // fish loads vendor_conf.d/terminaali.fish from here by itself; bash and zsh users
+        // source the script from $TERMINAALI_SHELL_INTEGRATION in their rc file
+        const QByteArray dir = s_integrationDir.toLocal8Bit();
+        QByteArray dataDirs = qgetenv("XDG_DATA_DIRS");
+        if (dataDirs.isEmpty())
+            dataDirs = "/usr/local/share:/usr/share";
+        env << qMakePair(QByteArray("TERMINAALI_SHELL_INTEGRATION"), dir)
+            << qMakePair(QByteArray("XDG_DATA_DIRS"), dir + ':' + dataDirs);
+    }
+    if (!m_pty->start(m_program, m_arguments, m_workDir, m_cols, m_rows, env)) {
         const QByteArray msg = "\x1b[31mTerminaali couldn't start the shell.\x1b[0m\r\n";
         onReceived(msg);
         return;
@@ -253,6 +276,8 @@ void TerminalView::updateGrid()
         m_pty->resize(cols, rows, qRound(cols * m_cellW), qRound(rows * m_cellH));
     emit gridChanged();
     requestPaint();
+    if (!m_commands.empty())
+        updateMarkers();
 }
 
 void TerminalView::applyColors()
@@ -414,6 +439,8 @@ void TerminalView::onReceived(const QByteArray &data)
     if (!m_syncHold && !m_repaintDelay.isActive())
         m_repaintDelay.start();
     m_paintPending = false;
+    if (!m_commands.empty())
+        updateMarkers();
     emit activity();
 }
 
@@ -425,6 +452,8 @@ bool TerminalView::liveBusy()
 
 QString TerminalView::liveDirectory()
 {
+    if (!m_oscCwd.isEmpty() && QFileInfo(m_oscCwd).isDir())
+        return m_oscCwd; // what the shell itself reported
     refreshProcessInfo();
     return m_cwd;
 }
@@ -565,6 +594,10 @@ int TerminalView::cbPushLine(int cols, const VTermScreenCell *cells, void *user)
         self->m_sb.pop_front();
         ++self->m_dropped;
     }
+    while (!self->m_commands.empty() && self->m_commands.front().promptLine < self->m_dropped)
+        self->m_commands.erase(self->m_commands.begin());
+    while (!self->m_hyperlinks.empty() && self->m_hyperlinks.front().start.line < self->m_dropped)
+        self->m_hyperlinks.erase(self->m_hyperlinks.begin());
     self->m_scrollPos = qMin(self->m_scrollPos, qreal(self->m_sb.size()));
     self->m_scrollTarget = qMin(self->m_scrollTarget, qreal(self->m_sb.size()));
     emit self->scrollChanged();
@@ -717,6 +750,8 @@ void TerminalView::setScrollPos(qreal pos)
     m_scrollPos = pos;
     requestPaint();
     emit scrollChanged();
+    if (!m_commands.empty())
+        updateMarkers();
 }
 
 void TerminalView::scrollTo(qreal linesBack, bool animate)
@@ -758,10 +793,423 @@ void TerminalView::clearScrollback()
 {
     m_dropped += qint64(m_sb.size());
     m_sb.clear();
+    while (!m_commands.empty() && m_commands.front().promptLine < m_dropped)
+        m_commands.erase(m_commands.begin());
+    updateMarkers();
+    emit commandsChanged();
     m_scrollPos = m_scrollTarget = 0;
     clearSelection();
     requestPaint();
     emit scrollChanged();
+}
+
+// ---------------------------------------------------------------- links and hints
+
+void TerminalView::openLink(const QString &url)
+{
+    if (url.startsWith(QLatin1String("www.")))
+        QDesktopServices::openUrl(QUrl(QStringLiteral("https://") + url));
+    else if (url.startsWith(QLatin1Char('/')))
+        QDesktopServices::openUrl(QUrl::fromLocalFile(url));
+    else
+        QDesktopServices::openUrl(QUrl(url));
+}
+
+QString TerminalView::resolvePath(const QString &text) const
+{
+    QString p = text;
+    // file.cpp:42 or file.cpp:42:7, as compilers print them
+    static const QRegularExpression lineSuffix(QStringLiteral(R"(:\d+(:\d+)?:?$)"));
+    p.remove(lineSuffix);
+    if (p.startsWith(QLatin1String("~/")))
+        p = QDir::homePath() + p.mid(1);
+    if (p.isEmpty())
+        return QString();
+    const QString dir = !m_oscCwd.isEmpty() ? m_oscCwd : m_cwd;
+    const QFileInfo info(QFileInfo(p).isAbsolute() || dir.isEmpty() ? p : QDir(dir).absoluteFilePath(p));
+    return info.exists() ? info.absoluteFilePath() : QString();
+}
+
+void TerminalView::findHints()
+{
+    m_hints.clear();
+    const int first = qMax(0, int(std::floor(topVirtual())));
+    const int last = qMin(totalLines() - 1, first + m_rows);
+
+    auto overlaps = [this](const Pos &s, const Pos &e) {
+        for (const Hint &h : m_hints)
+            if (s < h.end && h.start < e)
+                return true;
+        return false;
+    };
+
+    // Links programs printed come first
+    for (const Hyperlink &h : m_hyperlinks) {
+        if (toVirt(h.end.line) < first || toVirt(h.start.line) > last || overlaps(h.start, h.end))
+            continue;
+        if (textRange(h.start, h.end) != h.text)
+            continue;
+        const QUrl url(h.url);
+        const bool file = url.isLocalFile();
+        m_hints.push_back(Hint{h.start, h.end, h.text, file ? url.toLocalFile() : h.url,
+                               file ? HintPath : HintUrl, QString()});
+    }
+
+    // Then what can be read off the screen, a logical (unwrapped) line at a time
+    static const QRegularExpression urlRe(
+        QStringLiteral(R"((?:https?|ftp|file)://[^\s<>"'`]+|www\.[a-zA-Z0-9-]+\.[^\s<>"'`]+)"));
+    static const QRegularExpression pathRe(
+        QStringLiteral(R"((?:~|\.{1,2})?/?[\w.@%+~-]*[/.][\w.@%+~/-]*\w(?::\d+(?::\d+)?)?)"));
+    static const QRegularExpression hashRe(QStringLiteral(R"(\b[0-9a-f]{7,40}\b)"));
+
+    for (int v = first; v <= last;) {
+        int end = v;
+        while (end + 1 <= last && lineContinues(end + 1))
+            ++end;
+        QString text;
+        std::vector<std::pair<int, int>> where;
+        for (int l = v; l <= end; ++l) {
+            std::vector<int> cols;
+            text += lineText(l, &cols);
+            for (int c : cols)
+                where.emplace_back(l, c);
+        }
+        auto add = [&](qsizetype s, qsizetype e, HintKind kind, const QString &target) {
+            if (e <= s)
+                return;
+            const Pos ps{toAbs(where[size_t(s)].first), where[size_t(s)].second};
+            const Pos pe{toAbs(where[size_t(e - 1)].first), where[size_t(e - 1)].second + 1};
+            if (!overlaps(ps, pe))
+                m_hints.push_back(Hint{ps, pe, text.mid(s, e - s), target, kind, QString()});
+        };
+        for (auto it = urlRe.globalMatch(text); it.hasNext();) {
+            const auto m = it.next();
+            qsizetype s = m.capturedStart(), e = m.capturedEnd();
+            while (e > s && QStringLiteral(".,;:!?'\")]").contains(text[e - 1]))
+                --e;
+            add(s, e, HintUrl, text.mid(s, e - s));
+        }
+        for (auto it = pathRe.globalMatch(text); it.hasNext();) {
+            const auto m = it.next();
+            const QString target = resolvePath(m.captured());
+            if (!target.isEmpty())
+                add(m.capturedStart(), m.capturedEnd(), HintPath, target);
+        }
+        for (auto it = hashRe.globalMatch(text); it.hasNext();) {
+            const auto m = it.next();
+            const QString h = m.captured();
+            // A hash has both digits and letters (not a plain number or word)
+            if (h.contains(QRegularExpression(QStringLiteral("[0-9]"))) && h.contains(QRegularExpression(QStringLiteral("[a-f]"))))
+                add(m.capturedStart(), m.capturedEnd(), HintHash, h);
+        }
+        v = end + 1;
+    }
+
+    // Reading order, then labels: home-row letters first; two letters when there are many
+    std::sort(m_hints.begin(), m_hints.end(), [](const Hint &a, const Hint &b) { return a.start < b.start; });
+    static const QString alphabet = QStringLiteral("asdfjklghqwertyuiopzxcvbnm");
+    const int n = int(m_hints.size());
+    for (int i = 0; i < n; ++i) {
+        if (n <= alphabet.size())
+            m_hints[size_t(i)].label = alphabet.at(i);
+        else
+            m_hints[size_t(i)].label = QString(alphabet.at(i / alphabet.size() % alphabet.size())) + alphabet.at(i % alphabet.size());
+    }
+}
+
+void TerminalView::startHints()
+{
+    refreshProcessInfo(); // the current folder, for paths
+    findHints();
+    if (m_hints.empty()) {
+        emit hintUsed(QStringLiteral("Nothing to pick on screen"));
+        return;
+    }
+    m_hintMode = true;
+    m_hintTyped.clear();
+    requestPaint();
+    emit hintModeChanged();
+}
+
+void TerminalView::cancelHints()
+{
+    if (!m_hintMode)
+        return;
+    m_hintMode = false;
+    m_hints.clear();
+    m_hintTyped.clear();
+    requestPaint();
+    emit hintModeChanged();
+}
+
+void TerminalView::useHint(int index, bool copy)
+{
+    const Hint h = m_hints[size_t(index)];
+    cancelHints();
+    // Hashes are only ever copied; links and paths open unless Shift was held
+    if (copy || h.kind == HintHash) {
+        QGuiApplication::clipboard()->setText(h.kind == HintPath ? h.text : h.target, QClipboard::Clipboard);
+        emit hintUsed(QStringLiteral("Copied ") + (h.kind == HintPath ? h.text : h.target));
+    } else {
+        openLink(h.target);
+        emit hintUsed(QStringLiteral("Opening ") + h.text);
+    }
+}
+
+// ---------------------------------------------------------------- shell integration
+
+int TerminalView::cbOsc(int command, VTermStringFragment frag, void *user)
+{
+    if (command != 133 && command != 7 && command != 8)
+        return 0; // not ours
+    auto *self = static_cast<TerminalView *>(user);
+    if (frag.initial)
+        self->m_oscBuf.clear();
+    self->m_oscBuf.append(frag.str, qsizetype(frag.len));
+    if (frag.final)
+        self->handleOsc(command, self->m_oscBuf);
+    return 1;
+}
+
+void TerminalView::forgetCommandsFrom(qint64 line)
+{
+    // A prompt appeared at or above earlier ones: the screen was cleared (clear, Ctrl+L)
+    // and those are gone
+    while (!m_commands.empty() && m_commands.back().promptLine >= line)
+        m_commands.pop_back();
+}
+
+TerminalView::Pos TerminalView::cursorPos() const
+{
+    VTermPos cur;
+    vterm_state_get_cursorpos(m_state, &cur);
+    return Pos{toAbs(int(m_sb.size()) + cur.row), cur.col};
+}
+
+void TerminalView::handleOsc(int command, const QByteArray &data)
+{
+    if (command == 8) {
+        // OSC 8 ; params ; URI — a link starts; an empty URI ends it
+        const qsizetype semi = data.indexOf(';');
+        const QString uri = semi >= 0 ? QString::fromUtf8(data.mid(semi + 1)) : QString();
+        const Pos here = cursorPos();
+        if (m_hyperlinkOpen && m_hyperlinkStart < here) {
+            Hyperlink h{m_hyperlinkStart, here, m_hyperlinkUrl, textRange(m_hyperlinkStart, here)};
+            if (!h.text.trimmed().isEmpty())
+                m_hyperlinks.push_back(h);
+            if (m_hyperlinks.size() > 5000)
+                m_hyperlinks.erase(m_hyperlinks.begin(), m_hyperlinks.begin() + 1000);
+        }
+        m_hyperlinkOpen = !uri.isEmpty();
+        m_hyperlinkStart = here;
+        m_hyperlinkUrl = uri;
+        return;
+    }
+    if (command == 7) {
+        // file://host/path: only trust it for this computer (not over ssh)
+        const QUrl url(QString::fromUtf8(data));
+        const QString host = url.host();
+        if (url.isLocalFile() || url.scheme() == QLatin1String("file")) {
+            if (host.isEmpty() || host == QLatin1String("localhost") || host == QSysInfo::machineHostName())
+                m_oscCwd = url.path();
+            else
+                m_oscCwd.clear();
+        }
+        return;
+    }
+    if (m_altScreen || data.isEmpty())
+        return;
+
+    VTermPos cur;
+    vterm_state_get_cursorpos(m_state, &cur);
+    const qint64 line = toAbs(int(m_sb.size()) + cur.row);
+    const bool had = hasShellIntegration();
+
+    switch (data.at(0)) {
+    case 'A': { // a prompt starts
+        if (!m_commands.empty() && m_commands.back().promptLine == line)
+            break; // the same mark twice (e.g. fish marks prompts itself too)
+        forgetCommandsFrom(line);
+        if (!m_commands.empty()) {
+            Command &last = m_commands.back();
+            if (last.outputStart >= 0 && last.outputEnd.line < 0)
+                last.outputEnd = Pos{line, 0}; // never got its "finished" mark
+        }
+        Command c;
+        c.promptLine = line;
+        m_commands.push_back(c);
+        break;
+    }
+    case 'B': // the prompt ends; what's typed next is the command
+        if (!m_commands.empty() && m_commands.back().outputStart < 0)
+            m_commands.back().inputStart = Pos{line, cur.col};
+        break;
+    case 'C': { // the command runs; output starts here
+        if (m_commands.empty()) {
+            Command c;
+            c.promptLine = line;
+            m_commands.push_back(c);
+        }
+        Command &c = m_commands.back();
+        if (c.outputStart >= 0)
+            break;
+        if (c.inputStart.line >= 0)
+            c.text = textRange(c.inputStart, Pos{line, cur.col}).simplified();
+        c.outputStart = line;
+        c.startedMs = QDateTime::currentMSecsSinceEpoch();
+        emit commandStarted(c.text);
+        break;
+    }
+    case 'D': { // finished, with its exit status
+        if (m_commands.empty())
+            break;
+        Command &c = m_commands.back();
+        if (c.outputStart < 0 || c.exitCode != INT_MIN)
+            break; // nothing ran (an empty line), or already reported
+        c.outputEnd = Pos{line, cur.col};
+        bool ok = false;
+        const int code = data.mid(2).split(';').value(0).trimmed().toInt(&ok);
+        c.exitCode = ok ? code : 0;
+        emit commandFinished(c.text, c.exitCode, (QDateTime::currentMSecsSinceEpoch() - c.startedMs) / 1000.0);
+        break;
+    }
+    default:
+        return;
+    }
+    Q_UNUSED(had);
+    emit commandsChanged();
+    updateMarkers();
+}
+
+bool TerminalView::outputRange(int index, Pos &start, Pos &end) const
+{
+    if (index < 0 || index >= int(m_commands.size()))
+        return false;
+    const Command &c = m_commands[size_t(index)];
+    if (c.outputStart < 0)
+        return false;
+    start = Pos{qMax(c.outputStart, m_dropped), 0};
+    if (c.outputEnd.line >= 0) {
+        // Up to where the next prompt began; a cursor at the start of a line means the
+        // output ended with the line before
+        end = c.outputEnd.col == 0 ? Pos{c.outputEnd.line - 1, m_cols} : c.outputEnd;
+        // ...and stop where its text stops, not at the right edge
+        if (end.col == m_cols) {
+            std::vector<int> cols;
+            const QString text = lineText(toVirt(end.line), &cols);
+            int last = int(text.size()) - 1;
+            while (last >= 0 && text[last].isSpace())
+                --last;
+            end.col = last >= 0 ? cols[size_t(last)] + 1 : 0;
+        }
+    } else {
+        VTermPos cur;
+        vterm_state_get_cursorpos(m_state, &cur);
+        end = Pos{toAbs(int(m_sb.size()) + cur.row), cur.col}; // still running: up to now
+    }
+    return start < end;
+}
+
+QString TerminalView::commandText(int index) const
+{
+    return index >= 0 && index < int(m_commands.size()) ? m_commands[size_t(index)].text : QString();
+}
+
+QString TerminalView::commandOutput(int index) const
+{
+    Pos s, e;
+    if (!outputRange(index, s, e))
+        return QString();
+    QString t = textRange(s, e);
+    while (t.endsWith(QLatin1Char('\n')))
+        t.chop(1);
+    return t;
+}
+
+bool TerminalView::selectCommandOutput(int index)
+{
+    Pos s, e;
+    if (!outputRange(index, s, e))
+        return false;
+    m_selMode = SelChars;
+    m_anchorStart = m_anchorEnd = s;
+    updateSelection(e);
+    copyTo(QClipboard::Selection);
+    // Show where it starts, if that's above the view
+    const int virt = toVirt(s.line);
+    if (virt < topVirtual())
+        scrollTo(qreal(m_sb.size()) - virt, true);
+    return true;
+}
+
+int TerminalView::lastFinishedCommand() const
+{
+    for (int i = int(m_commands.size()) - 1; i >= 0; --i)
+        if (m_commands[size_t(i)].outputStart >= 0)
+            return i;
+    return -1;
+}
+
+int TerminalView::commandAt(qreal y) const
+{
+    const qint64 abs = toAbs(int(std::floor(topVirtual() + y / m_cellH)));
+    for (int i = int(m_commands.size()) - 1; i >= 0; --i) {
+        const Command &c = m_commands[size_t(i)];
+        if (c.promptLine > abs)
+            continue;
+        const qint64 endLine = c.outputEnd.line >= 0 ? c.outputEnd.line : LLONG_MAX;
+        return abs <= endLine ? i : -1;
+    }
+    return -1;
+}
+
+void TerminalView::jumpToPrompt(int direction)
+{
+    if (m_commands.empty())
+        return;
+    const qreal top = std::floor(m_sb.size() - m_scrollTarget); // where we're heading, so repeats keep going
+    int target = -1;
+    if (direction < 0) {
+        for (int i = int(m_commands.size()) - 1; i >= 0; --i)
+            if (toVirt(m_commands[size_t(i)].promptLine) < top) { target = i; break; }
+    } else {
+        for (int i = 0; i < int(m_commands.size()); ++i)
+            if (toVirt(m_commands[size_t(i)].promptLine) > top) { target = i; break; }
+    }
+    if (target < 0) {
+        if (direction > 0)
+            scrollTo(0, true); // past the last prompt: back to live
+        return;
+    }
+    // That prompt at the top of the view
+    scrollTo(qreal(m_sb.size()) - toVirt(m_commands[size_t(target)].promptLine), true);
+}
+
+void TerminalView::updateMarkers()
+{
+    QVariantList list;
+    const qreal top = topVirtual();
+    for (int i = 0; i < int(m_commands.size()); ++i) {
+        const Command &c = m_commands[size_t(i)];
+        if (c.outputStart < 0)
+            continue; // only prompts where something ran
+        const qreal y = (toVirt(c.promptLine) - top) * m_cellH;
+        if (y < -m_cellH || y > height())
+            continue;
+        const bool running = c.outputEnd.line < 0 && i == int(m_commands.size()) - 1;
+        QVariantMap m;
+        m.insert(QStringLiteral("y"), y);
+        m.insert(QStringLiteral("index"), i);
+        m.insert(QStringLiteral("status"), running ? QStringLiteral("running")
+                                          : c.exitCode == INT_MIN ? QStringLiteral("unknown")
+                                          : c.exitCode == 0 ? QStringLiteral("ok") : QStringLiteral("failed"));
+        m.insert(QStringLiteral("exitCode"), c.exitCode == INT_MIN ? 0 : c.exitCode);
+        list << m;
+    }
+    if (list != m_markers) {
+        m_markers = list;
+        emit markersChanged();
+    }
 }
 
 // ---------------------------------------------------------------- search
@@ -974,16 +1422,19 @@ void TerminalView::selectAll()
 
 QString TerminalView::selectedText() const
 {
-    if (!hasSelection())
-        return QString();
+    return hasSelection() ? textRange(m_selStart, m_selEnd) : QString();
+}
+
+QString TerminalView::textRange(const Pos &start, const Pos &end) const
+{
     QString out;
-    const int first = qMax(0, toVirt(m_selStart.line));
-    const int last = qMin(totalLines() - 1, toVirt(m_selEnd.line));
+    const int first = qMax(0, toVirt(start.line));
+    const int last = qMin(totalLines() - 1, toVirt(end.line));
     for (int v = first; v <= last; ++v) {
         std::vector<int> cols;
         const QString text = lineText(v, &cols);
-        const int c0 = toAbs(v) == m_selStart.line ? m_selStart.col : 0;
-        const int c1 = toAbs(v) == m_selEnd.line ? m_selEnd.col : m_cols;
+        const int c0 = toAbs(v) == start.line ? start.col : 0;
+        const int c1 = toAbs(v) == end.line ? end.col : m_cols;
         QString part;
         for (int i = 0; i < int(text.size()); ++i)
             if (cols[size_t(i)] >= c0 && cols[size_t(i)] < c1)
@@ -1019,6 +1470,23 @@ void TerminalView::updateLink(const QPointF &p)
 {
     Link link;
     if (p.x() >= 0 && p.y() >= 0 && p.x() < width() && p.y() < height()) {
+        const Pos at = posAt(p, false);
+        // A link a program printed (OSC 8), if its text is still there
+        for (int i = int(m_hyperlinks.size()) - 1; i >= 0; --i) {
+            const Hyperlink &h = m_hyperlinks[size_t(i)];
+            if (at < h.start || !(at < h.end))
+                continue;
+            if (textRange(h.start, h.end) != h.text) {
+                m_hyperlinks.erase(m_hyperlinks.begin() + i); // drawn over since
+                continue;
+            }
+            link.url = h.url;
+            link.start = h.start;
+            link.end = h.end;
+            break;
+        }
+    }
+    if (link.url.isEmpty() && p.x() >= 0 && p.y() >= 0 && p.x() < width() && p.y() < height()) {
         const Pos at = posAt(p, false);
         const int virt = toVirt(at.line);
         // The whole logical line, following wraps both ways
@@ -1095,8 +1563,35 @@ void TerminalView::keyPressEvent(QKeyEvent *e)
     const bool alt = mods & Qt::AltModifier;
     const bool shift = mods & Qt::ShiftModifier;
 
-    // Terminaali's own shortcuts
     auto handled = [e] { e->accept(); };
+
+    // Hint mode takes every key: letters pick, Shift+letters copy, Esc leaves
+    if (m_hintMode) {
+        if (key == Qt::Key_Escape) {
+            cancelHints();
+        } else if (key == Qt::Key_Backspace) {
+            m_hintTyped.chop(1);
+            requestPaint();
+        } else if (key >= Qt::Key_A && key <= Qt::Key_Z && !ctrl && !alt) {
+            m_hintTyped += QChar(char16_t('a' + (key - Qt::Key_A)));
+            int match = -1, candidates = 0;
+            for (int i = 0; i < int(m_hints.size()); ++i) {
+                if (m_hints[size_t(i)].label == m_hintTyped)
+                    match = i;
+                if (m_hints[size_t(i)].label.startsWith(m_hintTyped))
+                    ++candidates;
+            }
+            if (match >= 0)
+                useHint(match, shift);
+            else if (candidates == 0)
+                m_hintTyped.chop(1); // no such label: ignore the key
+            requestPaint();
+        }
+        return handled();
+    }
+
+    // Terminaali's own shortcuts
+    if (ctrl && shift && key == Qt::Key_H) { startHints(); return handled(); }
     if (ctrl && shift && key == Qt::Key_V) { paste(); return handled(); }
     if (ctrl && shift && key == Qt::Key_C) { copy(); return handled(); }
     if (ctrl && shift && key == Qt::Key_A) { selectAll(); return handled(); }
@@ -1109,8 +1604,10 @@ void TerminalView::keyPressEvent(QKeyEvent *e)
         if (key == Qt::Key_PageDown) { scrollBy(-(m_rows - 1)); return handled(); }
     }
     if (!m_altScreen && ctrl && shift && !alt) {
-        if (key == Qt::Key_Up) { scrollBy(1); return handled(); }
-        if (key == Qt::Key_Down) { scrollBy(-1); return handled(); }
+        // With shell integration these jump between prompts, otherwise they scroll a line
+        if (key == Qt::Key_Up) { hasShellIntegration() ? jumpToPrompt(-1) : scrollBy(1); return handled(); }
+        if (key == Qt::Key_Down) { hasShellIntegration() ? jumpToPrompt(1) : scrollBy(-1); return handled(); }
+        if (key == Qt::Key_G) { selectCommandOutput(lastFinishedCommand()); return handled(); }
         if (key == Qt::Key_Home) { scrollTo(m_sb.size(), true); return handled(); }
         if (key == Qt::Key_End) { scrollTo(0, true); return handled(); }
     }
@@ -1258,6 +1755,7 @@ static int vtermButton(Qt::MouseButton b)
 void TerminalView::mousePressEvent(QMouseEvent *e)
 {
     forceActiveFocus(Qt::MouseFocusReason);
+    cancelHints();
     const QPointF p = e->position();
     m_lastMouse = p;
 
@@ -1276,9 +1774,7 @@ void TerminalView::mousePressEvent(QMouseEvent *e)
     if (e->button() == Qt::LeftButton && (e->modifiers() & Qt::ControlModifier)) {
         updateLink(p);
         if (!m_link.url.isEmpty()) {
-            const QString url = m_link.url;
-            QDesktopServices::openUrl(url.startsWith(QLatin1String("www.")) ? QUrl(QStringLiteral("https://") + url)
-                                                                           : QUrl(url));
+            openLink(m_link.url);
             e->accept();
             return;
         }
@@ -1663,6 +2159,25 @@ void TerminalView::paint(QPainter *p)
             c.font = (vc.attrs.bold ? 1 : 0) | (vc.attrs.italic ? 2 : 0);
         }
 
+        // Hint mode: which picks touch this row; everything else fades back
+        std::vector<int> rowHints;
+        if (m_hintMode) {
+            for (int h = 0; h < int(m_hints.size()); ++h) {
+                const Hint &hint = m_hints[size_t(h)];
+                if (hint.start.line <= abs && abs <= hint.end.line && hint.label.startsWith(m_hintTyped))
+                    rowHints.push_back(h);
+            }
+            for (int col = 0; col < m_cols; ++col) {
+                bool in = false;
+                for (int h : rowHints) {
+                    const Hint &hint = m_hints[size_t(h)];
+                    if (!(Pos{abs, col} < hint.start) && Pos{abs, col} < hint.end) { in = true; break; }
+                }
+                if (!in)
+                    line[size_t(col)].fg.setAlphaF(0.35);
+            }
+        }
+
         // Backgrounds, merged into runs
         for (int col = 0; col < m_cols;) {
             const Cell &c = line[size_t(col)];
@@ -1672,6 +2187,20 @@ void TerminalView::paint(QPainter *p)
                 ++end;
             p->fillRect(QRectF(col * m_cellW, y, (end - col) * m_cellW, m_cellH), c.bg);
             col = end;
+        }
+
+        // Hint mode: a soft band under each pick
+        for (int h : rowHints) {
+            const Hint &hint = m_hints[size_t(h)];
+            const int c0 = hint.start.line == abs ? hint.start.col : 0;
+            const int c1 = hint.end.line == abs ? hint.end.col : m_cols;
+            QColor band = m_hintColor;
+            band.setAlphaF(0.18);
+            p->setRenderHint(QPainter::Antialiasing, true);
+            p->setPen(Qt::NoPen);
+            p->setBrush(band);
+            p->drawRoundedRect(QRectF(c0 * m_cellW, y, (c1 - c0) * m_cellW, m_cellH), selRadius, selRadius);
+            p->setRenderHint(QPainter::Antialiasing, false);
         }
 
         // Search matches; the current one is solid, with dark text on it
@@ -1834,6 +2363,27 @@ void TerminalView::paint(QPainter *p)
                 p->setBrush(m_cursorColor);
                 p->drawRoundedRect(QRectF(cursorRect.x(), cursorRect.y(), t, cursorRect.height()), t / 2, t / 2);
             }
+            p->setRenderHint(QPainter::Antialiasing, false);
+        }
+
+        // Hint labels: a pill at the start of each pick, showing the letters still to type
+        for (int h : rowHints) {
+            const Hint &hint = m_hints[size_t(h)];
+            if (hint.start.line != abs)
+                continue;
+            const QString rest = hint.label.mid(m_hintTyped.size());
+            QFont f = m_fonts[1];
+            f.setLetterSpacing(QFont::AbsoluteSpacing, 0);
+            // About one cell wide, so it covers as little of the text as it can
+            const qreal w = qMax<qreal>(m_cellW + 2, QFontMetricsF(f).horizontalAdvance(rest) + 6);
+            const QRectF pill(qMax<qreal>(0, hint.start.col * m_cellW - 1), y + 1, w, m_cellH - 2);
+            p->setRenderHint(QPainter::Antialiasing, true);
+            p->setPen(Qt::NoPen);
+            p->setBrush(m_hintColor);
+            p->drawRoundedRect(pill, pill.height() / 2, pill.height() / 2);
+            p->setFont(f);
+            p->setPen(m_bg);
+            p->drawText(pill, Qt::AlignCenter, rest);
             p->setRenderHint(QPainter::Antialiasing, false);
         }
     }

@@ -25,6 +25,7 @@ QtObject {
     property string shell: Config.value("shell", "")                       // "" = your login shell
     property string newTabDir: Config.value("newTabDir", "current")        // "current" | "home"
     property bool hideTabBar: Config.value("hideTabBar", false)            // while there's one tab
+    property bool shellIntegration: Config.value("shellIntegration", true) // set up fish automatically
     // Windows (read at start-up)
     property bool singleInstance: Config.value("singleInstance", true)
     // Alerts
@@ -51,6 +52,7 @@ QtObject {
     onShellChanged: Config.setValue("shell", shell)
     onNewTabDirChanged: Config.setValue("newTabDir", newTabDir)
     onHideTabBarChanged: Config.setValue("hideTabBar", hideTabBar)
+    onShellIntegrationChanged: Config.setValue("shellIntegration", shellIntegration)
     onSingleInstanceChanged: Config.setValue("singleInstance", singleInstance)
     onConfirmCloseChanged: Config.setValue("confirmClose", confirmClose)
     onNotifyDoneChanged: Config.setValue("notifyDone", notifyDone)
@@ -83,7 +85,7 @@ QtObject {
         fontFamily = ""; fontSize = 11.5; lineHeight = 1.0
         cursorStyle = 0; cursorBlink = true
         scrollback = 10000; wheelLines = 5
-        shell = ""; newTabDir = "current"; hideTabBar = false; singleInstance = true
+        shell = ""; newTabDir = "current"; hideTabBar = false; singleInstance = true; shellIntegration = true
         confirmClose = true; notifyDone = true; notifyAfter = 10; bellFlash = true
         renderer = "gpu"
     }

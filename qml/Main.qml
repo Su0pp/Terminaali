@@ -727,11 +727,12 @@ Window {
             onContextMenuRequested: (x, y) => {
                 contextMenu.terminal = s.term
                 contextMenu.paneUid = s.uid
+                contextMenu.commandIndex = s.term.commandAt(y - s.term.y)
                 contextMenu.panes = window.sessionsIn(window.tabOf(s.uid)).length
                 const p = s.mapToItem(window.contentItem, x, y)
                 contextMenu.openAt(p.x, p.y)
             }
-            onCommandFinished: (name, seconds) => window.commandFinished(s, name, seconds)
+            onCommandFinished: (name, seconds, exitCode) => window.commandFinished(s, name, seconds, exitCode)
             onDragMoved: (x, y) => window.paneDragMoved(s.uid, x, y)
             onDragEnded: window.paneDragEnded(s.uid)
             lifted: window.draggingPane === s.uid
@@ -756,15 +757,17 @@ Window {
     }
 
     // A program that ran for a while finished somewhere you weren't looking
-    function commandFinished(session, name, seconds) {
+    function commandFinished(session, name, seconds, exitCode) {
         if (!Prefs.notifyDone || seconds < Prefs.notifyAfter) return
         const looking = session.shown && session.focused && window.active
         if (looking) return
         if (!session.shown) session.hasDone = true
         const tabId = tabOf(session.uid)
         const where = tabLabel(tabId)
-        Notifier.notify((name.length > 0 ? name : "Command") + " finished",
-                        "Ran for " + duration(seconds) + (where.length > 0 ? " in “" + where + "”" : ""),
+        const what = name.length > 0 ? (name.length > 48 ? name.substring(0, 47) + "…" : name) : "Command"
+        Notifier.notify(exitCode > 0 ? what + " failed" : what + " finished",
+                        (exitCode > 0 ? "Exit status " + exitCode + " after " : "Ran for ") + duration(seconds)
+                        + (where.length > 0 ? " in “" + where + "”" : ""),
                         String(session.uid))
         if (!window.active) window.alert(0)
     }

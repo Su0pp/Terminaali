@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(terminaali VERSION 0.6.0 LANGUAGES CXX)
+project(terminaali VERSION 0.8.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -47,8 +47,13 @@ qt_add_qml_module(terminaali
 
 # The app icon, built in for the window icon (also installed to the icon theme below)
 qt_add_resources(terminaali "terminaali_icon" PREFIX "/" FILES data/terminaali.svg)
-
+# Shell integration scripts, written out at start-up (see main.cpp)
+qt_add_resources(terminaali "terminaali_shell" PREFIX "/" FILES
+    data/shell-integration/terminaali.fish
+    data/shell-integration/terminaali.bash
+    data/shell-integration/terminaali.zsh)
 target_compile_definitions(terminaali PRIVATE PROJECT_VERSION_STRING="${PROJECT_VERSION}")
+
 if(Qt6DBus_FOUND)
     target_link_libraries(terminaali PRIVATE Qt6::DBus)
     target_compile_definitions(terminaali PRIVATE TERMINAALI_HAVE_DBUS)

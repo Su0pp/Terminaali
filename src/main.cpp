@@ -11,6 +11,11 @@
 #include "colorscheme.h"
 #include "config.h"
 #include "instance.h"
+#include "terminalview.h"
+
+#include <QFile>
+#include <QFileInfo>
+#include <QStandardPaths>
 
 // --help and --version answer without opening a window, so they also work over SSH
 static bool onlyAskingForInfo(int argc, char *argv[])
@@ -23,6 +28,39 @@ static bool onlyAskingForInfo(int argc, char *argv[])
             return true;
     }
     return false;
+}
+
+// Write the shell integration scripts where shells can find them:
+//   ~/.local/share/terminaali/shell-integration/fish/vendor_conf.d/terminaali.fish
+//     (fish loads this by itself, since every shell started in Terminaali gets this folder
+//     on XDG_DATA_DIRS)
+//   ~/.local/share/terminaali/shell-integration/terminaali.bash, terminaali.zsh
+//     (bash and zsh users source these from their rc file)
+static QString installShellIntegration()
+{
+    const QString base = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
+                         + QStringLiteral("/terminaali/shell-integration");
+    const struct { const char *from; const char *to; } files[] = {
+        {":/data/shell-integration/terminaali.fish", "/fish/vendor_conf.d/terminaali.fish"},
+        {":/data/shell-integration/terminaali.bash", "/terminaali.bash"},
+        {":/data/shell-integration/terminaali.zsh", "/terminaali.zsh"},
+    };
+    for (const auto &f : files) {
+        QFile in(QString::fromLatin1(f.from));
+        if (!in.open(QIODevice::ReadOnly))
+            return QString();
+        const QByteArray content = in.readAll();
+        const QString path = base + QString::fromLatin1(f.to);
+        QFile existing(path);
+        if (existing.open(QIODevice::ReadOnly) && existing.readAll() == content)
+            continue; // already up to date
+        existing.close();
+        QDir().mkpath(QFileInfo(path).absolutePath());
+        QFile out(path);
+        if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate) || out.write(content) != content.size())
+            return QString();
+    }
+    return base;
 }
 
 // The folder and command a launch asks for, read straight from argv so a second launch
@@ -121,6 +159,8 @@ int main(int argc, char *argv[])
         addOptions(parser);
         parser.process(args);
     }
+
+    TerminalView::setShellIntegrationDir(installShellIntegration());
 
     // Later launches talk to this one
     Instance instance;

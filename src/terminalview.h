@@ -6,6 +6,7 @@
 #include <QTimer>
 #include <QVariantList>
 
+#include <climits>
 #include <deque>
 #include <vector>
 
@@ -69,6 +70,16 @@ class TerminalView : public QQuickPaintedItem
     Q_PROPERTY(bool busy READ busy NOTIFY processInfoChanged)
 
     // Search in the scrollback: how many matches, and which one is current (1-based, 0 = none)
+    // Shell integration (OSC 133 marks from the shell): commands, their output and exit status
+    Q_PROPERTY(bool shellIntegration MEMBER m_integrationEnabled NOTIFY programChanged) // set up fish automatically
+    Q_PROPERTY(bool hasShellIntegration READ hasShellIntegration NOTIFY commandsChanged)
+    Q_PROPERTY(QVariantList markers READ markers NOTIFY markersChanged) // prompts on screen: { y, status, index }
+
+    // Hint mode (Ctrl+Shift+H): letters on every link, path and hash on screen
+    Q_PROPERTY(bool hintMode READ hintMode NOTIFY hintModeChanged)
+    Q_PROPERTY(int hintCount READ hintCount NOTIFY hintModeChanged)
+    Q_PROPERTY(QColor hintColor MEMBER m_hintColor NOTIFY colorsChanged)
+
     Q_PROPERTY(int searchCount READ searchCount NOTIFY searchChanged)
     Q_PROPERTY(int searchIndex READ searchIndex NOTIFY searchChanged)
 
@@ -113,6 +124,12 @@ public:
     QString currentDirectory() const { return m_cwd; }
     bool busy() const { return m_busy; }
     int searchCount() const { return int(m_matches.size()); }
+    bool hasShellIntegration() const { return !m_commands.empty(); }
+    bool hintMode() const { return m_hintMode; }
+    int hintCount() const { return int(m_hints.size()); }
+    QVariantList markers() const { return m_markers; }
+    // Where the shell integration scripts are (written at start-up by main)
+    static void setShellIntegrationDir(const QString &dir) { s_integrationDir = dir; }
     int searchIndex() const { return m_current >= 0 ? m_current + 1 : 0; }
 
     Q_INVOKABLE void paste();
@@ -129,6 +146,17 @@ public:
     Q_INVOKABLE void resetZoom();
     Q_INVOKABLE QString liveDirectory(); // the shell's folder right now
     Q_INVOKABLE bool liveBusy();         // is a program other than the shell running, right now
+
+    Q_INVOKABLE void startHints();
+    Q_INVOKABLE void cancelHints();
+    Q_INVOKABLE void openLink(const QString &url); // a URL, www. address or file path
+
+    Q_INVOKABLE void jumpToPrompt(int direction); // -1 = the one above, +1 = the one below
+    Q_INVOKABLE int commandAt(qreal y) const;      // the command whose prompt or output is at y, or -1
+    Q_INVOKABLE int lastFinishedCommand() const;
+    Q_INVOKABLE QString commandText(int index) const;
+    Q_INVOKABLE QString commandOutput(int index) const;
+    Q_INVOKABLE bool selectCommandOutput(int index); // also goes to the middle-click clipboard
 
     Q_INVOKABLE void search(const QString &text, bool caseSensitive);
     Q_INVOKABLE void searchStep(int direction); // +1 = older (up), -1 = newer (down)
@@ -157,6 +185,12 @@ signals:
     void activity(); // new output arrived
     void processInfoChanged();
     void searchChanged();
+    void commandsChanged();
+    void hintModeChanged();
+    void hintUsed(const QString &message); // "Copied …", "Opening …"
+    void markersChanged();
+    void commandStarted(const QString &command);
+    void commandFinished(const QString &command, int exitCode, qreal seconds);
 
 protected:
     void componentComplete() override;
@@ -230,6 +264,15 @@ private:
     void snapToBottom();
     void refreshProcessInfo();
     void findMatches();
+    static int cbOsc(int command, VTermStringFragment frag, void *user);
+    void handleOsc(int command, const QByteArray &data);
+    void updateMarkers();
+    void forgetCommandsFrom(qint64 line);
+    bool outputRange(int index, Pos &start, Pos &end) const;
+    QString textRange(const Pos &start, const Pos &end) const;
+    void findHints();
+    void useHint(int index, bool copy);
+    QString resolvePath(const QString &text) const; // an existing file for a path on screen, or ""
     void revealMatch();
 
     void startIfReady();
@@ -322,6 +365,53 @@ private:
     qreal m_wheelLines = 5;
     bool m_paneDragPress = false;
     bool m_paneDragging = false;
+
+    // Hyperlinks programs printed (OSC 8): the text they cover, checked again before use
+    // because the screen may since have been redrawn
+    struct Hyperlink
+    {
+        Pos start, end;
+        QString url;
+        QString text;
+    };
+    std::vector<Hyperlink> m_hyperlinks;
+    bool m_hyperlinkOpen = false;
+    Pos m_hyperlinkStart;
+    QString m_hyperlinkUrl;
+    Pos cursorPos() const;
+
+    // Hint mode
+    enum HintKind { HintUrl, HintPath, HintHash };
+    struct Hint
+    {
+        Pos start, end;
+        QString text;   // as on screen
+        QString target; // what to open: URL, or absolute path
+        HintKind kind;
+        QString label;
+    };
+    bool m_hintMode = false;
+    std::vector<Hint> m_hints;
+    QString m_hintTyped;
+    QColor m_hintColor{0xe0, 0xaf, 0x68};
+
+    // Shell integration
+    struct Command
+    {
+        qint64 promptLine = -1;
+        Pos inputStart{-1, 0};   // where the typed command starts (OSC 133;B)
+        qint64 outputStart = -1; // first line of output (OSC 133;C)
+        Pos outputEnd{-1, 0};    // where the next prompt began (OSC 133;D)
+        int exitCode = INT_MIN;  // INT_MIN: still running or never run
+        qint64 startedMs = 0;
+        QString text;
+    };
+    std::vector<Command> m_commands; // oldest first
+    QVariantList m_markers;
+    QByteArray m_oscBuf;
+    QString m_oscCwd; // from OSC 7
+    bool m_integrationEnabled = true;
+    static QString s_integrationDir;
 
     // Search
     struct Match

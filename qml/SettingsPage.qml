@@ -312,6 +312,14 @@ Rectangle {
                     }
                 }
                 Row_ {
+                    title: "Shell integration"
+                    subtitle: "Marks each command so you can jump between prompts (Ctrl+Shift+↑/↓), select a command's output "
+                              + "(Ctrl+Shift+G, or click its mark) and get its exit status in notifications. Automatic for fish in new tabs; "
+                              + "for bash or zsh add this to ~/.bashrc or ~/.zshrc:\n"
+                              + "[ -n \"$TERMINAALI_SHELL_INTEGRATION\" ] && source \"$TERMINAALI_SHELL_INTEGRATION/terminaali.bash\" (or .zsh)"
+                    Switch { checked: Prefs.shellIntegration; onToggled: Prefs.shellIntegration = !Prefs.shellIntegration }
+                }
+                Row_ {
                     title: "Hide the tab bar with one tab"
                     subtitle: "It comes back when you open a second tab. Settings stay on Ctrl+, and the right-click menu."
                     Switch { checked: Prefs.hideTabBar; onToggled: Prefs.hideTabBar = !Prefs.hideTabBar }
