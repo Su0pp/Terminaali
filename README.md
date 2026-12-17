@@ -28,6 +28,13 @@ selection, and Powerline and block characters that line up exactly.
 - Powerline separators and block elements drawn to fit the grid exactly
 - Ligatures, wide characters and font fallback for symbols and emoji
 
+**Pictures**
+- Images from programs, over both the kitty graphics protocol and sixel: `chafa`, `timg`,
+  `kitten icat`, previews in yazi and other file managers, fastfetch's image logos
+- Pictures scroll with the text, stay in the scrollback, follow lines that rewrap, and go
+  away when the screen is cleared
+- kitty's Unicode placeholders as well, which some tools use to show pictures inside tmux
+
 **Scrollback, selection and search**
 - Scrollback of 1 000 to 100 000 lines, with smooth wheel and touchpad scrolling
 - Lines rewrap when the window is resized
@@ -55,6 +62,8 @@ selection, and Powerline and block characters that line up exactly.
 **Windows**
 - One process for all windows: launching Terminaali again opens a window in the running one,
   so each extra window costs a few MB instead of a whole process
+- A drop-down quick terminal on a key: a panel that slides down from the top of the
+  screen you're on, with its own tabs and panes, and hides again when you click elsewhere
 - The tab bar can hide itself while a window has only one tab
 - Windows, tabs and split panes come back next time, each pane in its folder and with
   its last 1 000 lines of text, colours included; saved as you go and on logout
@@ -78,10 +87,13 @@ selection, and Powerline and block characters that line up exactly.
 
 - Qt 6.4 or newer: Core, Gui, Network, Qml, Quick, Quick Controls 2, Quick Shapes
 - [libvterm](https://www.leonerd.org.uk/code/libvterm/) 0.3 or newer
+- zlib
 - CMake 3.21 or newer, pkg-config, and a C++17 compiler
 - Optional:
   - Qt SVG, for the window icon
   - Qt D-Bus, for desktop notifications
+  - [layer-shell-qt](https://invent.kde.org/plasma/layer-shell-qt) 6, for the quick terminal
+    as a proper drop-down panel on Wayland (without it, it's an ordinary always-on-top window)
   - [JetBrains Mono](https://www.jetbrains.com/lp/mono/) or JetBrainsMono Nerd Font, the default font; any monospace font works
 
 Terminaali is developed on CachyOS (Arch Linux) with Hyprland on Wayland, and also runs on X11.
@@ -90,17 +102,17 @@ Terminaali is developed on CachyOS (Arch Linux) with Hyprland on Wayland, and al
 
 **Arch Linux**
 ```sh
-sudo pacman -S --needed base-devel cmake qt6-base qt6-declarative qt6-svg libvterm
+sudo pacman -S --needed base-devel cmake qt6-base qt6-declarative qt6-svg libvterm layer-shell-qt
 ```
 
 **Fedora**
 ```sh
-sudo dnf install cmake gcc-c++ qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtsvg-devel libvterm-devel
+sudo dnf install cmake gcc-c++ qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtsvg-devel libvterm-devel zlib-devel layer-shell-qt-devel
 ```
 
 **Debian / Ubuntu** (24.04 or newer)
 ```sh
-sudo apt install build-essential cmake pkg-config qt6-base-dev qt6-declarative-dev qt6-svg-dev libvterm-dev \
+sudo apt install build-essential cmake pkg-config qt6-base-dev qt6-declarative-dev qt6-svg-dev libvterm-dev zlib1g-dev \
   qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-templates \
   qml6-module-qtquick-shapes qml6-module-qtquick-window qml6-module-qtqml-workerscript
 ```
@@ -143,6 +155,7 @@ terminaali [options] [-e command [arguments...]]
 |---|---|
 | `-d`, `--working-directory DIR` | Start in DIR |
 | `-e COMMAND ...` | Run a command instead of the shell; everything after `-e` belongs to it |
+| `--quick` | Show or hide the drop-down quick terminal |
 | `--new-process` | Open in a process of its own instead of the running Terminaali |
 | `-h`, `--help` | Show help |
 | `-v`, `--version` | Show the version |
@@ -225,6 +238,7 @@ are saved in `~/.config/terminaali/terminaali.conf`.
 | Scrolling | Scrollback length, wheel speed |
 | Shell, tabs and windows | Shell command (empty means your login shell; arguments allowed, like `fish -l`); shell integration; hide the tab bar with one tab; one process for all windows; whether new tabs start in the current folder or at home |
 | Startup | Bring back last time's windows, tabs and panes; with what was in each pane |
+| Quick terminal | Height; hide when you click elsewhere |
 | Alerts | Ask before closing running programs; notify when long commands finish, and after how long; flash on bell |
 | Performance | Draw with the GPU or the CPU (takes effect after a restart) |
 
@@ -248,6 +262,58 @@ and OSC 7 sequences, so a prompt or shell that already sends them works too.
 
 The scripts are written to `~/.local/share/terminaali/shell-integration` when Terminaali
 starts, and only act inside Terminaali. The setting turns off the automatic setup for fish.
+
+### Quick terminal
+
+Bind a key in your compositor to run `terminaali --quick`. Each press shows or hides a
+terminal that drops down from the top of the screen you're working on, and it keeps its
+tabs, panes and shells between presses. It also hides when you click another window, or
+when you press Esc at an empty prompt (while a program like btop, vim or less is running,
+or you've typed something, Esc goes to the terminal as usual). Terminaali keeps running
+for it even when no other windows are open.
+
+```lua
+-- Hyprland 0.55 and newer (Lua config)
+hl.bind("SUPER + grave", hl.dsp.exec_cmd("terminaali --quick"))
+```
+```ini
+# Older Hyprland (hyprlang config)
+bind = SUPER, grave, exec, terminaali --quick
+```
+
+With layer-shell-qt installed when Terminaali is built, the quick terminal is a
+layer-shell panel, so it needs no window rules and works the same on Hyprland, Sway, niri
+and river. Without it, it's a frameless window that keeps itself on top. Its height, and
+whether it hides when you click elsewhere or press Esc, are in the settings.
+
+### Pictures
+
+Programs that ask the terminal what it supports, like `kitten icat` and yazi, find out by
+themselves that Terminaali shows pictures. Ones that go by the terminal's name instead need
+to be told which protocol to use. Some to try:
+
+```sh
+kitten icat photo.jpg         # from the kitty package
+chafa -f kitty photo.jpg      # or -f sixels; newer chafa versions work it out by themselves
+img2sixel photo.jpg           # from libsixel
+fastfetch --logo-type kitty-direct --logo ~/Pictures/logo.png
+```
+
+Both protocols are covered as programs use them:
+
+- **kitty graphics protocol:** PNG, RGB and RGBA data, zlib compression, and sent directly,
+  in chunks, through a file, a temporary file or shared memory. Pictures can be placed
+  several times, cropped, scaled to a number of cells, drawn over or under the text, and
+  deleted in all the protocol's ways. Unicode placeholders work too. Animation isn't
+  supported; such programs show the first frame.
+- **sixel:** up to 1 024 colours, RGB and HLS, transparent backgrounds. Programs can ask
+  for the cell size in pixels (`CSI 16 t`) and the largest sixel picture (`XTSMGRAPHICS`).
+
+A picture keeps its place in the text: it scrolls into the scrollback, moves when lines
+rewrap on resize, and disappears when the cells under it are cleared, such as by `clear`,
+Ctrl+L or a full-screen program redrawing. Each pane keeps at most 128 MB of pictures,
+dropping the oldest first. **Settings → Shell, tabs and windows → Pictures from programs**
+turns all of this off.
 
 ### Restoring windows, tabs and panes
 
@@ -291,8 +357,11 @@ option by writing that file.
 src/
   main.cpp           start-up, command line, settings that apply before the window opens
   terminalview.*     the terminal: libvterm, drawing, keyboard and mouse, scrollback, search
+  terminalview_images.cpp  pictures on the grid: kitty graphics and sixel commands, placing, drawing
+  graphics.*         decoding sixel and kitty graphics data
   ptyprocess.*       starts the shell on a pseudo-terminal and moves bytes in and out
   instance.*         one process for all windows: later launches hand their request over
+  quickpanel.*       the quick terminal's window: a layer-shell panel where possible
   colorscheme.*      colours from the wallpaper
   config.*           settings file, font list
   notifier.*         desktop notifications over D-Bus

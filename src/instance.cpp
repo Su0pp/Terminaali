@@ -34,7 +34,7 @@ QString Instance::socketPath()
            + QStringLiteral(".sock");
 }
 
-bool Instance::forward(const QString &directory, const QStringList &command)
+bool Instance::forward(const QString &directory, const QStringList &command, bool quick)
 {
     const QByteArray path = socketPath().toLocal8Bit();
     sockaddr_un addr{};
@@ -54,6 +54,8 @@ bool Instance::forward(const QString &directory, const QStringList &command)
     QJsonObject msg;
     msg.insert(QStringLiteral("dir"), directory);
     msg.insert(QStringLiteral("command"), QJsonArray::fromStringList(command));
+    if (quick)
+        msg.insert(QStringLiteral("quick"), true);
     // Lets the compositor give the new window focus (Wayland xdg-activation)
     const QString token = qEnvironmentVariable("XDG_ACTIVATION_TOKEN");
     if (!token.isEmpty())
@@ -96,7 +98,10 @@ void Instance::onConnection()
             const QString token = msg.value(QStringLiteral("token")).toString();
             if (!token.isEmpty())
                 qputenv("XDG_ACTIVATION_TOKEN", token.toUtf8());
-            emit windowRequested(msg.value(QStringLiteral("dir")).toString(), command.value(0), command.mid(1));
+            if (msg.value(QStringLiteral("quick")).toBool())
+                emit quickToggleRequested(msg.value(QStringLiteral("dir")).toString());
+            else
+                emit windowRequested(msg.value(QStringLiteral("dir")).toString(), command.value(0), command.mid(1));
             socket->write("ok\n");
             socket->flush();
             socket->disconnectFromServer();

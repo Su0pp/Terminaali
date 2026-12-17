@@ -9,15 +9,20 @@ Window {
     height: 620
     minimumWidth: 360
     minimumHeight: 220
-    visible: true
-    color: Prefs.windowColor
+    visible: !quick
+    // The quick terminal draws its own rounded card, so the window itself is see-through
+    color: quick ? "transparent" : Prefs.windowColor
     title: {
+        if (quick) return "Quick terminal"
         const l = version >= 0 ? tabLabel(currentTab) : ""
         return l.length > 0 && l !== "Terminaali" ? l + " — Terminaali" : "Terminaali"
     }
 
     property var app: null           // App.qml: opens windows, hands out ids
     property var restoreData: null   // a window from the saved session, to rebuild
+    property bool quick: false       // the drop-down quick terminal (terminaali --quick)
+    property bool shownQuick: false
+    property bool quickPrepared: false
     property bool emptied: false     // its last tab was closed: nothing to bring back
     property string startProgram: ""
     property var startArguments: []
@@ -198,7 +203,7 @@ Window {
         if (tabs.count === 1) {
             // The last tab: this window ends, and isn't one to bring back next time
             emptied = true
-            if (app) app.saveSession()
+            if (app && !quick) app.saveSession()
             closeWindow()
             return
         }
@@ -268,7 +273,7 @@ Window {
         }
         // Gone for good: destroying the window hangs up its shells and frees its memory.
         // The last window open is saved first, so it comes back next time.
-        if (app && app.windows.length === 1 && !emptied) app.saveSession()
+        if (app && !quick && app.windows.length === 1 && !emptied) app.saveSession()
         quitting = true
         Qt.callLater(window.destroy)
     }
@@ -802,7 +807,11 @@ Window {
     // The colour engine follows the setting and the screen the window is on
     // The colour engine follows the screen of whichever window you're using
     function claimScreen() { if (window.active && window.screen) ColorScheme.screenName = window.screen.name }
-    onActiveChanged: claimScreen()
+    onActiveChanged: {
+        claimScreen()
+        // The quick terminal: click elsewhere and it gets out of the way
+        if (quick && !active && shownQuick && Prefs.quickHideOnBlur) blurHide.restart()
+    }
     onScreenChanged: claimScreen()
 
     // The settings page only exists while it's open, so it costs nothing the rest of the time
@@ -912,11 +921,68 @@ Window {
     // Hand memory freed by closed panes back to the system (glibc keeps it otherwise)
     Timer { id: trimLater; interval: 2000; onTriggered: Config.trimMemory() }
 
+    // ---------------------------------------------------------------- quick terminal
+
+    // Its card: rounded, in the window colour, sliding down from the top edge
+    Rectangle {
+        visible: window.quick
+        anchors.fill: parent
+        z: -1
+        radius: Theme.radiusLarge
+        color: Prefs.windowColor
+        border.width: 1
+        border.color: Theme.surfaceHigh
+    }
+
+    function reveal() {
+        const scr = window.screen
+        const h = Math.round((scr ? scr.height : 900) * Prefs.quickHeight)
+        if (!quickPrepared) {
+            // A layer-shell panel where possible (set up before the first show)
+            QuickPanel.prepare(window)
+            quickPrepared = true
+        }
+        if (scr) {
+            window.width = scr.width - 16
+            if (!QuickPanel.layerShell) { window.x = scr.virtualX + 8; window.y = scr.virtualY + 8 }
+        }
+        window.height = h
+        shownQuick = true
+        slide.stop()
+        window.contentItem.y = -h
+        window.show()
+        window.raise()
+        window.requestActivate()
+        slide.to = 0
+        slide.start()
+    }
+    function conceal() {
+        if (!shownQuick) return
+        shownQuick = false
+        slide.stop()
+        slide.to = -window.height
+        slide.start()
+    }
+    NumberAnimation {
+        id: slide
+        target: window.contentItem
+        property: "y"
+        duration: Theme.medium
+        easing.type: to === 0 ? Easing.OutCubic : Easing.InCubic
+        onFinished: if (!window.shownQuick) window.hide()
+    }
+    // Click elsewhere and it gets out of the way (Settings → Quick terminal)
+    Timer {
+        id: blurHide
+        interval: 150
+        onTriggered: if (window.quick && window.shownQuick && !window.active && !confirm.opened) window.conceal()
+    }
+
     // ---------------------------------------------------------------- saving and restoring
 
     // This window as plain data: size, tabs, how they're split, each pane's folder and text
     function snapshot() {
-        if (emptied) return null
+        if (emptied || quick) return null // the quick terminal isn't part of the session
         const out = { width: window.width, height: window.height, current: Math.max(0, indexOfTab(currentTab)), tabs: [] }
         for (let i = 0; i < tabs.count; ++i) {
             const t = tabs.get(i)

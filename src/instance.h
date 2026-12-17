@@ -17,13 +17,14 @@ public:
     static QString socketPath();
     // Ask a running Terminaali to open a window. True if it did; false if none is running.
     // Called before QGuiApplication exists, so it uses a plain socket.
-    static bool forward(const QString &directory, const QStringList &command);
+    static bool forward(const QString &directory, const QStringList &command, bool quick = false);
 
     // Become the Terminaali that later launches talk to
     bool listen();
 
 signals:
     void windowRequested(const QString &directory, const QString &program, const QStringList &arguments);
+    void quickToggleRequested(const QString &directory); // terminaali --quick
 
 private:
     void onConnection();

@@ -2,12 +2,17 @@
 
 #include <QColor>
 #include <QFont>
+#include <QHash>
+#include <QImage>
 #include <QQuickPaintedItem>
 #include <QTimer>
 #include <QVariantList>
 
 #include <climits>
+#include <functional>
 #include <deque>
+#include <map>
+#include <memory>
 #include <vector>
 
 extern "C" {
@@ -15,6 +20,10 @@ extern "C" {
 }
 
 class Pty;
+namespace graphics {
+class SixelDecoder;
+struct KittyCommand;
+}
 
 // One terminal: a program on a pseudo-terminal, libvterm keeping track of the
 // screen, and our own drawing of it.
@@ -83,6 +92,8 @@ class TerminalView : public QQuickPaintedItem
     Q_PROPERTY(int hintCount READ hintCount NOTIFY hintModeChanged)
     Q_PROPERTY(QColor hintColor MEMBER m_hintColor NOTIFY colorsChanged)
 
+    Q_PROPERTY(bool images MEMBER m_imagesEnabled NOTIFY imagesChanged) // kitty graphics and sixel
+    Q_PROPERTY(bool escapeHides MEMBER m_escapeHides NOTIFY escapeHidesChanged) // the quick terminal
     Q_PROPERTY(int searchCount READ searchCount NOTIFY searchChanged)
     Q_PROPERTY(int searchIndex READ searchIndex NOTIFY searchChanged)
 
@@ -197,6 +208,9 @@ signals:
     void markersChanged();
     void commandStarted(const QString &command);
     void commandFinished(const QString &command, int exitCode, qreal seconds);
+    void imagesChanged();
+    void escapeHidesChanged();
+    void escapeHideRequested(); // Esc at an empty prompt, with escapeHides on
 
 protected:
     void componentComplete() override;
@@ -223,6 +237,10 @@ private:
     static int cbPushLine(int cols, const VTermScreenCell *cells, void *user);
     static int cbPopLine(int cols, VTermScreenCell *cells, void *user);
     static int cbClearScrollback(void *user);
+    static int cbApc(VTermStringFragment frag, void *user);
+    static int cbDcs(const char *command, size_t commandlen, VTermStringFragment frag, void *user);
+    static int cbCsi(const char *leader, const long args[], int argc, const char *intermed, char command,
+                     void *user);
 
 public:
     // A cell kept in the scrollback, smaller than libvterm's own
@@ -442,6 +460,74 @@ private:
     QByteArray m_syncTail;    // the end of the last chunk, for sequences split across reads
     QTimer m_repaintDelay;    // gathers output that arrives in pieces into one repaint
     void handleSync(QByteArray &data);
+
+    // Inline images: kitty graphics protocol and sixel. A picture sits on the grid at an
+    // absolute line, like the hyperlinks; the blank cells under it get a hidden character
+    // of its own, so when the screen moves or gets erased we can tell where it went.
+    struct Image
+    {
+        quint32 imageId = 0; // kitty image number; 0 for a sixel picture
+        quint32 placementId = 0;
+        QImage pixels;
+        qint64 line = 0; // top-left cell
+        int col = 0;
+        qreal offX = 0, offY = 0;   // inside that cell, in cells
+        qreal wCells = 1, hCells = 1; // drawn size, in cells (follows the font size)
+        int cols = 1, rows = 1;     // cells it covers
+        int z = 0;                  // below the text if negative
+        bool alt = false;           // on the full-screen apps' screen
+        uint32_t marker = 0;        // the hidden character; 0 = none (no blank cells under it)
+        int markRow = 0, markCol = 0, markLastRow = 0;
+        qint64 serial = 0;
+        QImage scaled; // cached at the drawn size
+    };
+    struct KittyImage
+    {
+        QImage pixels;
+        quint32 number = 0; // the client's I=
+        qint64 serial = 0;
+    };
+    struct VirtualPlacement // U=1: shown wherever the text has placeholder characters for it
+    {
+        quint32 imageId = 0;
+        quint32 placementId = 0;
+        int cols = 1, rows = 1;
+        QImage scaled;
+    };
+    bool m_imagesEnabled = true;
+    bool m_escapeHides = false;
+    bool escapeIsFree();
+    std::vector<Image> m_images; // in the order they were placed
+    std::map<quint32, KittyImage> m_kittyImages;
+    std::vector<VirtualPlacement> m_virtual;
+    QByteArray m_apcBuf;
+    bool m_apcTooBig = false;
+    QHash<char, QByteArray> m_uploadKeys; // a chunked kitty transfer in progress (m=1)
+    QByteArray m_uploadData;
+    bool m_uploading = false;
+    std::unique_ptr<graphics::SixelDecoder> m_sixel;
+    QByteArray m_afterSequence; // cursor moves to feed libvterm once the current sequence ends
+    bool m_lastByteEsc = false;
+    bool m_screenTouched = false;
+    uint32_t m_nextMarker = 0;
+    quint32 m_nextImageId = 0x7f000000;
+    qint64 m_imageSerial = 0;
+
+    qreal deviceRatio() const;
+    void feedInput(const char *s, size_t n);
+    void handleKitty(const QByteArray &apc);
+    void kittyCommand(const graphics::KittyCommand &cmd, const QByteArray &data);
+    void kittyPut(const graphics::KittyCommand &cmd, quint32 id);
+    void kittyDelete(const graphics::KittyCommand &cmd);
+    void kittyReply(const graphics::KittyCommand &cmd, quint32 id, const QByteArray &message);
+    void placeImage(Image img, int cursorMode); // 0 = kitty, 1 = leave the cursor, 2 = sixel
+    void checkImages();
+    void dropImages(const std::function<bool(const Image &)> &which);
+    void trimImageMemory(quint32 keep = 0);
+    void releaseImageMemory();
+    QTimer *m_imageTrim = nullptr;
+    void drawImages(QPainter *p, qreal y, qint64 abs, bool aboveText);
+    void drawPlaceholder(QPainter *p, const QRectF &cell, quint32 imageId, int row, int col);
 
     QTimer m_infoTimer;
     QString m_fgProcess;

@@ -11,6 +11,7 @@
 #include "colorscheme.h"
 #include "config.h"
 #include "instance.h"
+#include "quickpanel.h"
 #include "terminalview.h"
 
 #include <QFile>
@@ -75,6 +76,7 @@ struct Request
     QString directory;
     QStringList command; // after -e
     bool newProcess = false;
+    bool quick = false; // --quick: show or hide the drop-down quick terminal
     bool plain = true; // no folder or command given: a start that may restore the last session
 };
 
@@ -90,6 +92,11 @@ static Request readRequest(int argc, char *argv[])
         }
         if (a == QLatin1String("--new-process")) {
             r.newProcess = true;
+            continue;
+        }
+        if (a == QLatin1String("--quick")) {
+            r.quick = true;
+            r.plain = false;
             continue;
         }
         if ((a == QLatin1String("-d") || a == QLatin1String("--working-directory")) && i + 1 < argc)
@@ -121,6 +128,8 @@ static void addOptions(QCommandLineParser &parser)
                                         QStringLiteral("Start in <dir>."), QStringLiteral("dir")));
     parser.addOption(QCommandLineOption(QStringLiteral("e"),
                                         QStringLiteral("Run <command...> instead of the shell.")));
+    parser.addOption(QCommandLineOption(QStringLiteral("quick"),
+                                        QStringLiteral("Show or hide the drop-down quick terminal (bind this to a key).")));
     parser.addOption(QCommandLineOption(QStringLiteral("new-process"),
                                         QStringLiteral("Open in a process of its own, not in the running Terminaali.")));
 }
@@ -143,7 +152,7 @@ int main(int argc, char *argv[])
     // One process for all windows: if a Terminaali is running, it opens the window.
     const bool single = prefs.value(QStringLiteral("singleInstance"), true).toBool()
                         && !request.newProcess && qEnvironmentVariableIsEmpty("TERMINAALI_SNAPSHOT");
-    if (single && Instance::forward(request.directory, request.command))
+    if (single && Instance::forward(request.directory, request.command, request.quick))
         return 0;
 
     // See-through backgrounds (Settings → Background opacity) need an alpha channel
@@ -155,6 +164,9 @@ int main(int argc, char *argv[])
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
 
     QGuiApplication app(argc, argv);
+    // App.qml decides when to quit: the quick terminal keeps Terminaali running while
+    // hidden, even with no other windows open
+    app.setQuitOnLastWindowClosed(false);
     app.setApplicationName(QStringLiteral("terminaali"));
     app.setApplicationDisplayName(QStringLiteral("Terminaali"));
     app.setApplicationVersion(QStringLiteral(PROJECT_VERSION_STRING));
@@ -186,6 +198,8 @@ int main(int argc, char *argv[])
     qmlRegisterSingletonInstance("TerminaaliCore", 1, 0, "ColorScheme", &scheme);
     qmlRegisterSingletonInstance("TerminaaliCore", 1, 0, "Config", &config);
     qmlRegisterSingletonInstance("TerminaaliCore", 1, 0, "Instance", &instance);
+    QuickPanel quickPanel;
+    qmlRegisterSingletonInstance("TerminaaliCore", 1, 0, "QuickPanel", &quickPanel);
 
     QQmlApplicationEngine engine;
     // Interface files live inside the binary; make sure Qt looks there once installed.
@@ -197,6 +211,7 @@ int main(int argc, char *argv[])
         {QStringLiteral("homeDirectory"), QDir::homePath()},
         {QStringLiteral("primary"), primary},
         {QStringLiteral("plainStart"), request.plain},
+        {QStringLiteral("startQuick"), request.quick},
     });
 
     // Logout, shutdown or `kill`: save the session, then go

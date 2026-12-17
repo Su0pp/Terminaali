@@ -116,6 +116,9 @@ Item {
 
         onFinished: session.closeRequested()
         shellIntegration: Prefs.shellIntegration
+        images: Prefs.inlineImages
+        escapeHides: !!(Window.window && Window.window.quick) && Prefs.quickEscapeHides
+        onEscapeHideRequested: Window.window.conceal()
         onCommandFinished: (command, exitCode, seconds) => session.commandFinished(command, seconds, exitCode)
         onActivity: {
             if (!session.shown) session.hasActivity = true

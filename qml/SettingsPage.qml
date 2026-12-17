@@ -320,6 +320,12 @@ Rectangle {
                     Switch { checked: Prefs.shellIntegration; onToggled: Prefs.shellIntegration = !Prefs.shellIntegration }
                 }
                 Row_ {
+                    title: "Pictures from programs"
+                    subtitle: "Shows images that programs draw with the kitty graphics protocol or sixel: chafa, timg, yazi, "
+                              + "fastfetch's logos, kitten icat and others. Each pane keeps at most 256 MB of them."
+                    Switch { checked: Prefs.inlineImages; onToggled: Prefs.inlineImages = !Prefs.inlineImages }
+                }
+                Row_ {
                     title: "Hide the tab bar with one tab"
                     subtitle: "It comes back when you open a second tab. Settings stay on Ctrl+, and the right-click menu."
                     Switch { checked: Prefs.hideTabBar; onToggled: Prefs.hideTabBar = !Prefs.hideTabBar }
@@ -355,6 +361,32 @@ Rectangle {
                               + "Kept in " + Config.sessionFile + ", which only you can read."
                     opacity: Prefs.restoreSession ? 1 : 0.45
                     Switch { checked: Prefs.restoreContent; onToggled: Prefs.restoreContent = !Prefs.restoreContent }
+                }
+            }
+
+            Group {
+                title: "Quick terminal"
+                Row_ {
+                    title: "Drop down with a key"
+                    subtitle: "Bind a key in your compositor to run  terminaali --quick  to show and hide it. "
+                              + (QuickPanel.layerShell ? "It drops down from the top of the screen you're on."
+                                 : "For a proper drop-down panel on Wayland, install layer-shell-qt and rebuild Terminaali; "
+                                   + "until then it's an ordinary window that keeps itself on top.")
+                }
+                Row_ {
+                    title: "Height"
+                    subtitle: Math.round(Prefs.quickHeight * 100) + " % of the screen"
+                    ValueSlider { from: 0.2; to: 0.9; stepSize: 0.05; value: Prefs.quickHeight; onMoved: (v) => Prefs.quickHeight = v }
+                }
+                Row_ {
+                    title: "Hide when you click elsewhere"
+                    Switch { checked: Prefs.quickHideOnBlur; onToggled: Prefs.quickHideOnBlur = !Prefs.quickHideOnBlur }
+                }
+                Row_ {
+                    title: "Hide with Esc"
+                    subtitle: "At an empty prompt. While a program runs (btop, vim, less…) or you've typed something, "
+                              + "Esc goes to the terminal as usual."
+                    Switch { checked: Prefs.quickEscapeHides; onToggled: Prefs.quickEscapeHides = !Prefs.quickEscapeHides }
                 }
             }
 

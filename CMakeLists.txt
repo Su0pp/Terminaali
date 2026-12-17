@@ -1,23 +1,28 @@
 cmake_minimum_required(VERSION 3.21)
-project(terminaali VERSION 0.9.0 LANGUAGES CXX)
+project(terminaali VERSION 0.11.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(Qt6 6.4 REQUIRED COMPONENTS Gui Qml Quick Network)
 find_package(Qt6 6.4 QUIET COMPONENTS DBus) # for desktop notifications; optional
+# For the drop-down quick terminal as a proper panel on Wayland; optional
+find_package(LayerShellQt CONFIG QUIET)
 find_package(PkgConfig REQUIRED)
+find_package(ZLIB REQUIRED) # compressed kitty graphics
 pkg_check_modules(VTERM REQUIRED IMPORTED_TARGET vterm>=0.3)
 qt_standard_project_setup()
 
 qt_add_executable(terminaali
     src/main.cpp
     src/ptyprocess.h src/ptyprocess.cpp
-    src/terminalview.h src/terminalview.cpp
+    src/terminalview.h src/terminalview.cpp src/terminalview_images.cpp
+    src/graphics.h src/graphics.cpp
     src/notifier.h src/notifier.cpp
     src/colorscheme.h src/colorscheme.cpp
     src/config.h src/config.cpp
     src/instance.h src/instance.cpp
+    src/quickpanel.h src/quickpanel.cpp
 )
 target_include_directories(terminaali PRIVATE src)
 
@@ -54,13 +59,23 @@ qt_add_resources(terminaali "terminaali_shell" PREFIX "/" FILES
     data/shell-integration/terminaali.zsh)
 target_compile_definitions(terminaali PRIVATE PROJECT_VERSION_STRING="${PROJECT_VERSION}")
 
+if(LayerShellQt_FOUND)
+    target_link_libraries(terminaali PRIVATE LayerShellQt::Interface)
+    # As 0xMMmmpp, so the code can use what each layer-shell-qt version added
+    math(EXPR _lsq_version "(${LayerShellQt_VERSION_MAJOR} << 16) | (${LayerShellQt_VERSION_MINOR} << 8)" OUTPUT_FORMAT HEXADECIMAL)
+    target_compile_definitions(terminaali PRIVATE TERMINAALI_HAVE_LAYERSHELL
+                                                  TERMINAALI_LAYERSHELL_VERSION=${_lsq_version})
+    message(STATUS "layer-shell-qt ${LayerShellQt_VERSION}: the quick terminal is a drop-down panel on Wayland")
+else()
+    message(STATUS "layer-shell-qt not found: the quick terminal is an ordinary window")
+endif()
 if(Qt6DBus_FOUND)
     target_link_libraries(terminaali PRIVATE Qt6::DBus)
     target_compile_definitions(terminaali PRIVATE TERMINAALI_HAVE_DBUS)
 else()
     message(STATUS "Qt6 DBus not found: building without desktop notifications")
 endif()
-target_link_libraries(terminaali PRIVATE Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Network PkgConfig::VTERM util)
+target_link_libraries(terminaali PRIVATE Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Network PkgConfig::VTERM ZLIB::ZLIB util)
 
 include(GNUInstallDirs)
 install(TARGETS terminaali RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

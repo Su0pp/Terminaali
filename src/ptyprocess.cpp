@@ -81,8 +81,8 @@ bool Pty::start(const QString &program, const QStringList &args, const QString &
             ::setenv(kv.first.constData(), kv.second.constData(), 1);
         ::unsetenv("COLUMNS");
         ::unsetenv("LINES");
-        if (::chdir(dir.constData()) != 0)
-            (void)::chdir("/");
+        if (::chdir(dir.constData()) != 0 && ::chdir("/") != 0)
+            ::_exit(127);
         ::signal(SIGINT, SIG_DFL);
         ::signal(SIGQUIT, SIG_DFL);
         ::signal(SIGCHLD, SIG_DFL);

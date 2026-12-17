@@ -1,4 +1,5 @@
 #include "terminalview.h"
+#include "graphics.h"
 #include "ptyprocess.h"
 
 #include <QClipboard>
@@ -45,6 +46,7 @@ constexpr qreal kTouchpadSpeed = 1.5;
 
 constexpr uint32_t kWideFiller = 0xffffffffu; // right half of a wide character
 
+
 bool isWordChar(uint32_t ch)
 {
     if (ch == 0 || ch == kWideFiller)
@@ -62,6 +64,7 @@ struct Cell
     int width = 1;
     int nch = 0;
     uint32_t ch[VTERM_MAX_CHARS_PER_CELL];
+    quint32 imageId = 0; // a kitty placeholder: the image its colour names
     VTermScreenCellAttrs attrs;
 };
 
@@ -112,6 +115,9 @@ TerminalView::TerminalView(QQuickItem *parent)
         VTermStateFallbacks fb;
         std::memset(&fb, 0, sizeof fb);
         fb.osc = &TerminalView::cbOsc;
+        fb.apc = &TerminalView::cbApc; // kitty graphics
+        fb.dcs = &TerminalView::cbDcs; // sixel
+        fb.csi = &TerminalView::cbCsi; // pixel sizes, sixel limits
         return fb;
     }();
     vterm_state_set_unrecognised_fallbacks(m_state, &fallbacks, this);
@@ -217,7 +223,7 @@ void TerminalView::startIfReady()
         onReceived(msg);
         return;
     }
-    m_pty->resize(m_cols, m_rows, qRound(m_cols * m_cellW), qRound(m_rows * m_cellH));
+    m_pty->resize(m_cols, m_rows, qRound(m_cols * m_cellW * deviceRatio()), qRound(m_rows * m_cellH * deviceRatio()));
     emit runningChanged();
     refreshProcessInfo();
     m_infoTimer.start();
@@ -279,7 +285,10 @@ void TerminalView::updateGrid()
     setScrollPos(qMin(m_scrollPos, qreal(m_sb.size())));
     m_scrollTarget = m_scrollPos;
     if (m_started)
-        m_pty->resize(cols, rows, qRound(cols * m_cellW), qRound(rows * m_cellH));
+        m_pty->resize(cols, rows, qRound(cols * m_cellW * deviceRatio()), qRound(rows * m_cellH * deviceRatio()));
+    m_screenTouched = true;
+    if (!m_images.empty())
+        checkImages(); // rewrapped lines moved them
     emit gridChanged();
     requestPaint();
     if (!m_commands.empty())
@@ -440,8 +449,10 @@ void TerminalView::onReceived(const QByteArray &data)
 {
     QByteArray bytes = data;
     handleSync(bytes);
-    vterm_input_write(m_vt, bytes.constData(), size_t(bytes.size()));
+    feedInput(bytes.constData(), size_t(bytes.size()));
     vterm_screen_flush_damage(m_screen);
+    if (!m_images.empty() && m_screenTouched)
+        checkImages();
     if (!m_syncHold && !m_repaintDelay.isActive())
         m_repaintDelay.start();
     m_paintPending = false;
@@ -490,13 +501,22 @@ void TerminalView::refreshProcessInfo()
 void TerminalView::cbOutput(const char *s, size_t len, void *user)
 {
     auto *self = static_cast<TerminalView *>(user);
-    if (self->m_pty)
-        self->m_pty->write(s, len);
+    if (!self->m_pty)
+        return;
+    // Primary device attributes: libvterm says "VT100"; add that we draw sixel pictures
+    static const char da1[] = "\x1b[?1;2c";
+    if (self->m_imagesEnabled && len == sizeof da1 - 1 && std::memcmp(s, da1, len) == 0) {
+        static const char ours[] = "\x1b[?62;4;22c";
+        self->m_pty->write(ours, sizeof ours - 1);
+        return;
+    }
+    self->m_pty->write(s, len);
 }
 
 int TerminalView::cbDamage(VTermRect, void *user)
 {
     auto *self = static_cast<TerminalView *>(user);
+    self->m_screenTouched = true;
     if (!self->m_searchText.isEmpty())
         self->m_searchStale = true;
     self->scheduleRepaint();
@@ -535,6 +555,9 @@ int TerminalView::cbSetTermProp(VTermProp prop, VTermValue *val, void *user)
     case VTERM_PROP_ALTSCREEN:
         self->m_altScreen = val->boolean;
         self->clearSelection();
+        self->m_screenTouched = true;
+        if (!self->m_altScreen) // the full-screen app is gone, and its pictures with it
+            self->dropImages([](const Image &i) { return i.alt; });
         if (self->m_altScreen)
             self->scrollTo(0); // full-screen apps always show live
         emit self->scrollChanged();
@@ -589,7 +612,11 @@ int TerminalView::cbPushLine(int cols, const VTermScreenCell *cells, void *user)
         c.width = cells[i].width;
     }
     // Text that ran right up to the edge wrapped onto the next line.
-    line.wraps = used == cols && cols > 0;
+    int visible = used; // the hidden marks under a picture don't make a line run on
+    while (visible > 0 && graphics::isMarker(cells[visible - 1].chars[0]))
+        --visible;
+    line.wraps = visible == cols && cols > 0;
+    self->m_screenTouched = true;
     self->m_sb.push_back(std::move(line));
     if (self->m_scrollPos > 0) {
         // Scrolled back: keep what's on screen still while new output arrives.
@@ -691,13 +718,11 @@ void TerminalView::restartBlink()
 void TerminalView::readCell(int virt, int col, VTermScreenCell &out) const
 {
     const int sb = int(m_sb.size());
-    if (virt >= sb) {
-        vterm_screen_get_cell(m_screen, VTermPos{virt - sb, col}, &out);
-        return;
-    }
     std::memset(&out, 0, sizeof out);
     out.width = 1;
-    if (virt >= 0 && col < int(m_sb[size_t(virt)].cells.size())) {
+    if (virt >= sb) {
+        vterm_screen_get_cell(m_screen, VTermPos{virt - sb, col}, &out);
+    } else if (virt >= 0 && col < int(m_sb[size_t(virt)].cells.size())) {
         const SbCell &c = m_sb[size_t(virt)].cells[size_t(col)];
         out.chars[0] = c.ch;
         out.chars[1] = c.combining;
@@ -708,6 +733,10 @@ void TerminalView::readCell(int virt, int col, VTermScreenCell &out) const
     } else {
         out.fg.type = VTERM_COLOR_DEFAULT_FG;
         out.bg.type = VTERM_COLOR_DEFAULT_BG;
+    }
+    if (graphics::isMarker(out.chars[0])) { // under a picture: blank, for everything but checkImages
+        out.chars[0] = 0;
+        out.chars[1] = 0;
     }
 }
 
@@ -731,7 +760,7 @@ QString TerminalView::lineText(int virt, std::vector<int> *colOfChar) const
         if (c.chars[0] == kWideFiller)
             continue;
         const int before = int(text.size());
-        if (c.chars[0] == 0) {
+        if (c.chars[0] == 0 || c.chars[0] == graphics::kPlaceholder) {
             text += QLatin1Char(' ');
         } else {
             int n = 0;
@@ -799,6 +828,8 @@ void TerminalView::clearScrollback()
 {
     m_dropped += qint64(m_sb.size());
     m_sb.clear();
+    if (!m_images.empty())
+        dropImages([this](const Image &i) { return i.line + i.rows <= m_dropped; });
     while (!m_commands.empty() && m_commands.front().promptLine < m_dropped)
         m_commands.erase(m_commands.begin());
     updateMarkers();
@@ -1647,6 +1678,21 @@ VTermModifier TerminalView::modifiers(Qt::KeyboardModifiers mods) const
     return VTermModifier(m);
 }
 
+// Esc belongs to the terminal only when the shell sits at an empty prompt: no program
+// running (btop, vim, less, a full-screen or mouse-using app), and with shell integration,
+// nothing typed yet, so fish can still use Esc to close its completion list
+bool TerminalView::escapeIsFree()
+{
+    if (m_altScreen || mouseReporting() || liveBusy())
+        return false;
+    if (!m_commands.empty()) {
+        const Command &c = m_commands.back();
+        if (c.inputStart.line >= 0 && c.outputStart < 0)
+            return cursorPos() == c.inputStart;
+    }
+    return true;
+}
+
 void TerminalView::keyPressEvent(QKeyEvent *e)
 {
     const Qt::KeyboardModifiers mods = e->modifiers() & ~Qt::KeypadModifier;
@@ -1680,6 +1726,12 @@ void TerminalView::keyPressEvent(QKeyEvent *e)
                 m_hintTyped.chop(1); // no such label: ignore the key
             requestPaint();
         }
+        return handled();
+    }
+
+    // The quick terminal hides on Esc, when nothing in it wants the key
+    if (m_escapeHides && key == Qt::Key_Escape && !ctrl && !alt && !shift && escapeIsFree()) {
+        emit escapeHideRequested();
         return handled();
     }
 
@@ -2250,6 +2302,14 @@ void TerminalView::paint(QPainter *p)
             c.bg = bg;
             c.hasBg = hasBg;
             c.font = (vc.attrs.bold ? 1 : 0) | (vc.attrs.italic ? 2 : 0);
+            c.imageId = 0;
+            if (vc.chars[0] == graphics::kPlaceholder) {
+                // kitty placeholders name their image with the text colour
+                if (VTERM_COLOR_IS_RGB(&vc.fg) && !VTERM_COLOR_IS_DEFAULT_FG(&vc.fg))
+                    c.imageId = (quint32(vc.fg.rgb.red) << 16) | (quint32(vc.fg.rgb.green) << 8) | vc.fg.rgb.blue;
+                else if (VTERM_COLOR_IS_INDEXED(&vc.fg) && !VTERM_COLOR_IS_DEFAULT_FG(&vc.fg))
+                    c.imageId = vc.fg.indexed.idx;
+            }
         }
 
         // Hint mode: which picks touch this row; everything else fades back
@@ -2280,6 +2340,41 @@ void TerminalView::paint(QPainter *p)
                 ++end;
             p->fillRect(QRectF(col * m_cellW, y, (end - col) * m_cellW, m_cellH), c.bg);
             col = end;
+        }
+
+        // Pictures below the text (sixel, and kitty's with a negative z)
+        if (!m_images.empty())
+            drawImages(p, y, abs, false);
+
+        // kitty Unicode placeholders: each cell shows its piece of the picture. A cell may
+        // leave out its row and column; then it carries on from the cell before it.
+        if (!m_virtual.empty()) {
+            int prevCol = -2, prevRow = 0, prevPlaceCol = 0, prevMsb = 0;
+            quint32 prevId = 0;
+            for (int col = 0; col < m_cols; ++col) {
+                const Cell &c = line[size_t(col)];
+                if (c.nch == 0 || c.ch[0] != graphics::kPlaceholder)
+                    continue;
+                int r = c.nch > 1 ? graphics::diacriticIndex(c.ch[1]) : -1;
+                int k = c.nch > 2 ? graphics::diacriticIndex(c.ch[2]) : -1;
+                int msb = c.nch > 3 ? graphics::diacriticIndex(c.ch[3]) : -1;
+                const bool follows = prevCol == col - 1 && prevId == c.imageId;
+                if (r < 0) {
+                    r = follows ? prevRow : 0;
+                    k = follows ? prevPlaceCol + 1 : 0;
+                    msb = follows ? prevMsb : 0;
+                } else if (k < 0) {
+                    k = follows && r == prevRow ? prevPlaceCol + 1 : 0;
+                }
+                if (msb < 0)
+                    msb = follows ? prevMsb : 0;
+                drawPlaceholder(p, QRectF(col * m_cellW, y, m_cellW, m_cellH), c.imageId | (quint32(msb) << 24), r, k);
+                prevCol = col;
+                prevId = c.imageId;
+                prevRow = r;
+                prevPlaceCol = k;
+                prevMsb = msb;
+            }
         }
 
         // Hint mode: a soft band under each pick
@@ -2354,7 +2449,7 @@ void TerminalView::paint(QPainter *p)
             const Cell &c = line[size_t(col)];
             const int w = qMax(1, c.width);
             const bool atCursor = cursorRow && blockCursor && col == cursorCol;
-            if (c.nch == 0 || c.attrs.conceal || (c.nch == 1 && c.ch[0] == ' ')) {
+            if (c.nch == 0 || c.attrs.conceal || (c.nch == 1 && c.ch[0] == ' ') || c.ch[0] == graphics::kPlaceholder) {
                 col += w;
                 continue;
             }
@@ -2438,6 +2533,10 @@ void TerminalView::paint(QPainter *p)
             if (c.attrs.strike)
                 p->fillRect(QRectF(x, y + qRound(m_ascent * 0.62), m_cellW, thick), fg);
         }
+
+        // Pictures over the text (kitty's default)
+        if (!m_images.empty())
+            drawImages(p, y, abs, true);
 
         // Other cursor shapes go over the text
         if (cursorRow && !blockCursor) {

@@ -14,6 +14,7 @@ QtObject {
     property string homeDirectory: ""
     property bool primary: true     // owns the saved session (a --new-process one doesn't)
     property bool plainStart: true  // no folder or command was asked for: may restore
+    property bool startQuick: false // started by terminaali --quick
 
     // Ids for tabs and panes, unique across every window (notifications point at them)
     property int lastId: 0
@@ -39,6 +40,7 @@ QtObject {
             windows = windows.filter(x => x !== w)
             // A window closed while others stay open isn't brought back
             if (windows.length > 0) saveSession()
+            maybeQuit()
         })
         return w
     }
@@ -101,7 +103,41 @@ QtObject {
         return opened > 0
     }
 
+    // ---- the drop-down quick terminal (terminaali --quick)
+
+    property var quickWindow: null
+    function toggleQuick(directory) {
+        if (!quickWindow) {
+            quickWindow = windowComponent.createObject(null, {
+                app: app, quick: true, visible: false,
+                startDirectory: directory && directory.length > 0 ? directory : homeDirectory,
+                homeDirectory: homeDirectory
+            })
+            quickWindow.Component.destruction.connect(() => { quickWindow = null; maybeQuit() })
+            quickWindow.reveal()
+        } else if (!quickWindow.shownQuick) {
+            quickWindow.reveal()
+        } else if (!quickWindow.active) {
+            quickWindow.requestActivate() // on screen but behind your focus: bring it forward
+        } else {
+            quickWindow.conceal()
+        }
+    }
+    property Connections quickRequests: Connections {
+        target: Instance
+        function onQuickToggleRequested(directory) { app.toggleQuick(directory) }
+    }
+
+    // Terminaali runs while any window is open, the hidden quick terminal included
+    function maybeQuit() {
+        if (windows.length === 0 && !quickWindow) Qt.quit()
+    }
+
     Component.onCompleted: {
+        if (startQuick) {
+            toggleQuick(startDirectory)
+            return
+        }
         if (primary && plainStart && Prefs.restoreSession && restoreSession())
             return
         openWindow(startDirectory, startProgram, startArguments)
