@@ -847,6 +847,7 @@ Window {
         }
         function hide() { if (settingsLoader.item) settingsLoader.item.hide() }
     }
+    function showSettings() { settingsPage.show() } // for main.cpp's test snapshots
     Shortcut { sequence: "Ctrl+,"; onActivated: settingsPage.open ? settingsPage.hide() : settingsPage.show() }
 
     // ---------------------------------------------------------------- popups

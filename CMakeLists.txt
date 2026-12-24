@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(terminaali VERSION 0.11.1 LANGUAGES CXX)
+project(terminaali VERSION 0.12.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,7 +16,8 @@ qt_standard_project_setup()
 qt_add_executable(terminaali
     src/main.cpp
     src/ptyprocess.h src/ptyprocess.cpp
-    src/terminalview.h src/terminalview.cpp src/terminalview_images.cpp
+    src/terminalview.h src/terminalview.cpp src/terminalview_images.cpp src/terminalview_programs.cpp
+    src/keyencoder.h src/keyencoder.cpp
     src/graphics.h src/graphics.cpp
     src/notifier.h src/notifier.cpp
     src/colorscheme.h src/colorscheme.cpp

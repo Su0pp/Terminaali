@@ -239,9 +239,16 @@ int main(int argc, char *argv[])
 #endif
 
     // For testing: TERMINAALI_SNAPSHOT=file.png saves a picture of the first window and quits.
+    // With TERMINAALI_SNAPSHOT_SETTINGS=1 it opens the settings page first.
     const QString snapshot = qEnvironmentVariable("TERMINAALI_SNAPSHOT");
     if (!snapshot.isEmpty()) {
         const int delay = qEnvironmentVariableIntValue("TERMINAALI_SNAPSHOT_DELAY");
+        if (qEnvironmentVariableIntValue("TERMINAALI_SNAPSHOT_SETTINGS"))
+            QTimer::singleShot(500, &app, [] {
+                for (QWindow *w : QGuiApplication::topLevelWindows())
+                    if (w->isVisible() && QMetaObject::invokeMethod(w, "showSettings"))
+                        break;
+            });
         QTimer::singleShot(delay > 0 ? delay : 2500, &app, [snapshot] {
             for (QWindow *w : QGuiApplication::topLevelWindows())
                 if (auto *qw = qobject_cast<QQuickWindow *>(w); qw && qw->isVisible()) {

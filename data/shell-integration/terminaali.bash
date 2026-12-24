@@ -8,6 +8,8 @@ if [[ $- == *i* && "$TERM_PROGRAM" == Terminaali && -z "$__terminaali_loaded" ]]
 
     __terminaali_precmd() {
         local status=$?
+        # Plain keys again, in case a program that asked for others crashed
+        printf '\e[=0u'
         # The command before this prompt has finished (ignored if none ran)
         printf '\e]133;D;%s\a\e]133;A\a\e]7;file://%s%s\a' "$status" "$HOSTNAME" "$PWD"
         return $status

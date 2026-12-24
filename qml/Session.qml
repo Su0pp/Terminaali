@@ -62,7 +62,8 @@ Item {
         id: card
         anchors.fill: parent
         radius: session.cardRadius
-        color: Prefs.cardColor
+        // The theme's background, or the one a program set
+        color: term.programBackground.a > 0 ? Theme.withAlpha(term.programBackground, Prefs.cardColor.a) : Prefs.cardColor
         Behavior on radius { NumberAnimation { duration: Theme.medium; easing.type: Easing.OutBack } }
     }
 
@@ -117,6 +118,8 @@ Item {
         onFinished: session.closeRequested()
         shellIntegration: Prefs.shellIntegration
         images: Prefs.inlineImages
+        clipboardWrite: Prefs.programsCopy
+        clipboardRead: Prefs.programsPaste
         escapeHides: !!(Window.window && Window.window.quick) && Prefs.quickEscapeHides
         onEscapeHideRequested: Window.window.conceal()
         onCommandFinished: (command, exitCode, seconds) => session.commandFinished(command, seconds, exitCode)

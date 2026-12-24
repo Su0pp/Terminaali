@@ -82,32 +82,61 @@ qreal TerminalView::deviceRatio() const
 // moves the cursor when it ends, and that has to happen before the text that follows it.
 void TerminalView::feedInput(const char *s, size_t n)
 {
-    size_t from = 0;
-    while (from < n) {
-        size_t to = n;
-        if (m_lastByteEsc && from == 0 && s[0] == '\\') {
-            to = 1; // the string terminator was split across two reads
-        } else {
-            const void *hit = nullptr;
-            for (size_t i = from; i + 1 < n; ++i) {
-                hit = std::memchr(s + i, 0x1b, n - i - 1);
-                if (!hit)
-                    break;
-                i = size_t(static_cast<const char *>(hit) - s);
-                if (s[i + 1] == '\\') {
-                    to = i + 2;
-                    break;
-                }
-            }
-        }
-        vterm_input_write(m_vt, s + from, to - from);
-        from = to;
+    QByteArray joined;
+    if (!m_heldCsi.isEmpty()) { // the last read ended inside a sequence
+        joined = std::exchange(m_heldCsi, QByteArray());
+        joined.append(s, qsizetype(n));
+        s = joined.constData();
+        n = size_t(joined.size());
+    }
+    auto write = [this](const char *p, size_t len) {
+        if (len)
+            vterm_input_write(m_vt, p, len);
         if (!m_afterSequence.isEmpty()) {
             const QByteArray after = std::exchange(m_afterSequence, QByteArray());
             vterm_input_write(m_vt, after.constData(), size_t(after.size()));
         }
+    };
+    size_t from = 0; // written up to here
+    size_t at = 0;
+    while (at < n) {
+        const auto *hit = static_cast<const char *>(std::memchr(s + at, 0x1b, n - at));
+        if (!hit)
+            break;
+        const size_t esc = size_t(hit - s);
+        if (esc + 1 == n || (s[esc + 1] == '[' && esc + 2 == n)) {
+            // Not enough yet to tell what it is
+            write(s + from, esc - from);
+            m_heldCsi = QByteArray(s + esc, qsizetype(n - esc));
+            return;
+        }
+        const char next = s[esc + 1];
+        if (next == '\\') { // the end of a string, maybe a picture
+            write(s + from, esc + 2 - from);
+            from = at = esc + 2;
+        } else if (next == 'c') { // reset
+            write(s + from, esc + 2 - from);
+            from = at = esc + 2;
+            m_keyModes[0].clear();
+            m_keyModes[1].clear();
+            if (!m_programColors.isEmpty()) {
+                m_programColors.clear();
+                applyColors();
+                emit colorsChanged();
+            }
+        } else if (next == '[' && (s[esc + 2] == '<' || s[esc + 2] == '=')) {
+            write(s + from, esc - from);
+            const size_t used = interceptCsi(s + esc, n - esc);
+            if (!used) {
+                m_heldCsi = QByteArray(s + esc, qsizetype(n - esc));
+                return;
+            }
+            from = at = esc + used;
+        } else {
+            at = esc + 1;
+        }
     }
-    m_lastByteEsc = n > 0 && s[n - 1] == 0x1b;
+    write(s + from, n - from);
 }
 
 // ---------------------------------------------------------------- escape sequences
@@ -137,6 +166,15 @@ int TerminalView::cbDcs(const char *command, size_t commandlen, VTermStringFragm
     auto *self = static_cast<TerminalView *>(user);
     // Sixel: DCS P1;P2;P3 q <data> ST
     const QByteArray cmd(command, qsizetype(commandlen));
+    if (cmd == "+q") { // XTGETTCAP: DCS + q names ST
+        if (frag.initial)
+            self->m_termcapBuf.clear();
+        if (self->m_termcapBuf.size() < 4096)
+            self->m_termcapBuf.append(frag.str, qsizetype(frag.len));
+        if (frag.final)
+            self->termcapReply(std::exchange(self->m_termcapBuf, QByteArray()));
+        return 1;
+    }
     if (!cmd.endsWith('q'))
         return 0;
     for (qsizetype i = 0; i + 1 < cmd.size(); ++i)
@@ -183,6 +221,13 @@ int TerminalView::cbCsi(const char *leader, const long args[], int argc, const c
         case 18: reply = "\x1b[8;" + num(self->m_rows) + ';' + num(self->m_cols) + 't'; break;
         default: return 0;
         }
+    } else if (command == 'u' && leader && *leader) { // kitty keyboard protocol
+        if (leader[0] == '?')
+            reply = "\x1b[?" + num(self->keyFlags()) + 'u';
+        else
+            self->keyModeCommand(leader[0], int(arg(0, 0)), 0);
+        if (reply.isEmpty())
+            return 1;
     } else if (command == 'S' && leader && leader[0] == '?' && self->m_imagesEnabled) {
         // XTSMGRAPHICS: how many sixel colours, how big a sixel picture
         const long item = arg(0, 0);

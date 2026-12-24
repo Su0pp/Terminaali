@@ -8,6 +8,8 @@ if [[ -o interactive && "$TERM_PROGRAM" == Terminaali && -z "$__terminaali_loade
 
     __terminaali_precmd() {
         local exit_status=$?
+        # Plain keys again, in case a program that asked for others crashed
+        print -n "\e[=0u"
         print -n "\e]133;D;${exit_status}\a\e]133;A\a\e]7;file://${HOST}${PWD}\a"
         # Prompt themes rebuild PS1 each time; add the mark after the prompt again
         [[ "$PS1" == *$'\e]133;B\a'* ]] || PS1="${PS1}%{"$'\e]133;B\a'"%}"

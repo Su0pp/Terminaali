@@ -1,0 +1,58 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false # one distribution failing shouldn't hide the others
+      matrix:
+        include:
+          # The same packages as in the README, plus git and ninja
+          - name: Arch Linux
+            image: archlinux:latest
+            install: >-
+              pacman -Syu --noconfirm --needed git ninja
+              base-devel cmake qt6-base qt6-declarative qt6-svg libvterm layer-shell-qt
+          - name: Fedora
+            image: fedora:latest
+            install: >-
+              dnf install -y git ninja-build
+              cmake gcc-c++ qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtsvg-devel libvterm-devel
+              zlib-devel layer-shell-qt-devel
+          - name: Ubuntu 24.04 # too old for layer-shell-qt: this one builds without it
+            image: ubuntu:24.04
+            install: >-
+              apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y git ninja-build
+              build-essential cmake pkg-config qt6-base-dev qt6-declarative-dev qt6-svg-dev
+              libvterm-dev zlib1g-dev
+              qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-templates
+              qml6-module-qtquick-shapes qml6-module-qtquick-window qml6-module-qtqml-workerscript
+
+    steps:
+      - name: Install dependencies
+        run: ${{ matrix.install }}
+      - uses: actions/checkout@v7
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build
+      - name: Install
+        run: cmake --install build --prefix "$PWD/stage"
+      - name: Check that it works
+        run: sh tools/check.sh stage/bin/terminaali

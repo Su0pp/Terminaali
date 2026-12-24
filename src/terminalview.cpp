@@ -1,5 +1,6 @@
 #include "terminalview.h"
 #include "graphics.h"
+#include "keyencoder.h"
 #include "ptyprocess.h"
 
 #include <QClipboard>
@@ -121,6 +122,8 @@ TerminalView::TerminalView(QQuickItem *parent)
         return fb;
     }();
     vterm_state_set_unrecognised_fallbacks(m_state, &fallbacks, this);
+    static const VTermSelectionCallbacks clipboard = {&TerminalView::cbSetClipboard, &TerminalView::cbQueryClipboard};
+    vterm_state_set_selection_callbacks(m_state, &clipboard, this, m_selectionBuffer, sizeof m_selectionBuffer);
     vterm_screen_set_damage_merge(m_screen, VTERM_DAMAGE_SCREEN);
     vterm_screen_enable_altscreen(m_screen, 1);
     vterm_screen_enable_reflow(m_screen, true); // rewrap lines when the width changes
@@ -298,10 +301,10 @@ void TerminalView::updateGrid()
 void TerminalView::applyColors()
 {
     for (int i = 0; i < 16 && i < m_ansi.size(); ++i) {
-        const VTermColor c = rgb(m_ansi[i]);
+        const VTermColor c = rgb(currentColor(i));
         vterm_state_set_palette_color(m_state, i, &c);
     }
-    const VTermColor fg = rgb(m_fg), bg = rgb(m_bg);
+    const VTermColor fg = rgb(currentColor(256)), bg = rgb(currentColor(257));
     vterm_screen_set_default_colors(m_screen, &fg, &bg);
     requestPaint();
 }
@@ -503,11 +506,15 @@ void TerminalView::cbOutput(const char *s, size_t len, void *user)
     auto *self = static_cast<TerminalView *>(user);
     if (!self->m_pty)
         return;
-    // Primary device attributes: libvterm says "VT100"; add that we draw sixel pictures
+    // Primary device attributes: libvterm says "VT100"; add what else we do. 4 is sixel,
+    // 22 colour, 52 setting the clipboard
     static const char da1[] = "\x1b[?1;2c";
-    if (self->m_imagesEnabled && len == sizeof da1 - 1 && std::memcmp(s, da1, len) == 0) {
-        static const char ours[] = "\x1b[?62;4;22c";
-        self->m_pty->write(ours, sizeof ours - 1);
+    if (len == sizeof da1 - 1 && std::memcmp(s, da1, len) == 0) {
+        QByteArray ours = "\x1b[?62;";
+        if (self->m_imagesEnabled)
+            ours += "4;";
+        ours += self->m_clipboardWrite ? "22;52c" : "22c";
+        self->m_pty->write(ours.constData(), size_t(ours.size()));
         return;
     }
     self->m_pty->write(s, len);
@@ -554,6 +561,8 @@ int TerminalView::cbSetTermProp(VTermProp prop, VTermValue *val, void *user)
         break;
     case VTERM_PROP_ALTSCREEN:
         self->m_altScreen = val->boolean;
+        if (!self->m_altScreen)
+            self->m_keyModes[1].clear(); // the program is gone, and with it what it asked for
         self->clearSelection();
         self->m_screenTouched = true;
         if (!self->m_altScreen) // the full-screen app is gone, and its pictures with it
@@ -1084,13 +1093,17 @@ void TerminalView::useHint(int index, bool copy)
 
 int TerminalView::cbOsc(int command, VTermStringFragment frag, void *user)
 {
-    if (command != 133 && command != 7 && command != 8)
+    const bool color = command == 4 || (command >= 10 && command <= 19) || command == 104
+                       || (command >= 110 && command <= 119);
+    if (command != 133 && command != 7 && command != 8 && !color)
         return 0; // not ours
     auto *self = static_cast<TerminalView *>(user);
     if (frag.initial)
         self->m_oscBuf.clear();
     self->m_oscBuf.append(frag.str, qsizetype(frag.len));
-    if (frag.final)
+    if (frag.final && color)
+        self->colorCommand(command, self->m_oscBuf);
+    else if (frag.final)
         self->handleOsc(command, self->m_oscBuf);
     return 1;
 }
@@ -1757,6 +1770,14 @@ void TerminalView::keyPressEvent(QKeyEvent *e)
         if (key == Qt::Key_End) { scrollTo(0, true); return handled(); }
     }
 
+    // A program asked for the kitty keyboard protocol
+    if (keyFlags() & (keys::Disambiguate | keys::ReportEvents | keys::ReportAll)) {
+        if (sendKittyKey(e, false))
+            return handled();
+        QQuickPaintedItem::keyPressEvent(e);
+        return;
+    }
+
     // A lone modifier press does nothing (and mustn't jump back to the bottom).
     if (key == Qt::Key_Shift || key == Qt::Key_Control || key == Qt::Key_Alt || key == Qt::Key_Meta
         || key == Qt::Key_Super_L || key == Qt::Key_Super_R || key == Qt::Key_AltGr
@@ -1807,13 +1828,21 @@ void TerminalView::keyPressEvent(QKeyEvent *e)
     snapToBottom();
     clearSelection();
 
+    // libvterm sends new-style codes for Ctrl+I, Shift+Enter and such unasked; programs that
+    // want those ask for the kitty protocol, and the rest expect the plain old bytes
     if (key == Qt::Key_Backspace && ctrl) {
         raw("\x08", 1); // delete a word in most shells
+    } else if (vk == VTERM_KEY_ENTER || vk == VTERM_KEY_ESCAPE || (vk == VTERM_KEY_TAB && !(vm & VTERM_MOD_SHIFT))) {
+        if (alt)
+            m_pty->write("\x1b", 1);
+        vterm_keyboard_key(m_vt, vk, VTERM_MOD_NONE);
+    } else if (vk == VTERM_KEY_TAB) {
+        raw("\x1b[Z", 3);
     } else if (vk != VTERM_KEY_NONE) {
         vterm_keyboard_key(m_vt, vk, vm);
     } else if (ctrl && key >= Qt::Key_A && key <= Qt::Key_Z) {
-        vterm_keyboard_unichar(m_vt, uint32_t('a' + (key - Qt::Key_A)),
-                               VTermModifier(vm & ~VTERM_MOD_SHIFT));
+        const char c = char(key - Qt::Key_A + 1);
+        raw(&c, 1);
     } else if (ctrl && key == Qt::Key_BracketLeft) {
         raw("\x1b", 1);
     } else if (ctrl && (key == Qt::Key_Slash || key == Qt::Key_Underscore)) {
@@ -1872,6 +1901,7 @@ void TerminalView::focusInEvent(QFocusEvent *event)
 
 void TerminalView::focusOutEvent(QFocusEvent *event)
 {
+    m_keysDown.clear();
     QQuickPaintedItem::focusOutEvent(event);
     vterm_state_focus_out(m_state);
     m_blinkTimer.stop();
@@ -2249,6 +2279,8 @@ bool TerminalView::drawBlockElement(QPainter *p, uint32_t ch, const QRectF &r, c
 
 void TerminalView::paint(QPainter *p)
 {
+    // The theme's colours, or what a program set over them
+    const QColor fgDefault = currentColor(256), bgDefault = currentColor(257), cursorColor = currentColor(258);
     p->setRenderHint(QPainter::Antialiasing, false);
     p->setRenderHint(QPainter::TextAntialiasing, true);
     p->setClipRect(QRectF(0, 0, width(), height()));
@@ -2291,8 +2323,8 @@ void TerminalView::paint(QPainter *p)
                 ++c.nch;
             }
             const bool defBg = VTERM_COLOR_IS_DEFAULT_BG(&vc.bg);
-            QColor fg = VTERM_COLOR_IS_DEFAULT_FG(&vc.fg) ? m_fg : toQColor(vc.fg);
-            QColor bg = defBg ? m_bg : toQColor(vc.bg);
+            QColor fg = VTERM_COLOR_IS_DEFAULT_FG(&vc.fg) ? fgDefault : toQColor(vc.fg);
+            QColor bg = defBg ? bgDefault : toQColor(vc.bg);
             bool hasBg = !defBg;
             if (bool(vc.attrs.reverse) != m_reverseScreen) {
                 std::swap(fg, bg);
@@ -2405,7 +2437,7 @@ void TerminalView::paint(QPainter *p)
                 p->setRenderHint(QPainter::Antialiasing, false);
                 if (cur)
                     for (int c = it->start.col; c < qMin(m_cols, it->start.col + it->length); ++c)
-                        line[size_t(c)].fg = m_bg;
+                        line[size_t(c)].fg = bgDefault;
             }
         }
 
@@ -2439,7 +2471,7 @@ void TerminalView::paint(QPainter *p)
         if (cursorRow && blockCursor) {
             p->setRenderHint(QPainter::Antialiasing, true);
             p->setPen(Qt::NoPen);
-            p->setBrush(m_cursorColor);
+            p->setBrush(cursorColor);
             p->drawRoundedRect(cursorRect, radius, radius);
             p->setRenderHint(QPainter::Antialiasing, false);
         }
@@ -2543,16 +2575,16 @@ void TerminalView::paint(QPainter *p)
             p->setRenderHint(QPainter::Antialiasing, true);
             const qreal t = qMax<qreal>(2, qRound(m_cellW / 5.0));
             if (!focused) {
-                p->setPen(QPen(m_cursorColor, 1.2));
+                p->setPen(QPen(cursorColor, 1.2));
                 p->setBrush(Qt::NoBrush);
                 p->drawRoundedRect(cursorRect.adjusted(0.6, 0.6, -0.6, -0.6), radius, radius);
             } else if (m_cursorShape == VTERM_PROP_CURSORSHAPE_UNDERLINE) {
                 p->setPen(Qt::NoPen);
-                p->setBrush(m_cursorColor);
+                p->setBrush(cursorColor);
                 p->drawRoundedRect(QRectF(cursorRect.x(), cursorRect.bottom() - t, cursorRect.width(), t), t / 2, t / 2);
             } else {
                 p->setPen(Qt::NoPen);
-                p->setBrush(m_cursorColor);
+                p->setBrush(cursorColor);
                 p->drawRoundedRect(QRectF(cursorRect.x(), cursorRect.y(), t, cursorRect.height()), t / 2, t / 2);
             }
             p->setRenderHint(QPainter::Antialiasing, false);
@@ -2574,7 +2606,7 @@ void TerminalView::paint(QPainter *p)
             p->setBrush(m_hintColor);
             p->drawRoundedRect(pill, pill.height() / 2, pill.height() / 2);
             p->setFont(f);
-            p->setPen(m_bg);
+            p->setPen(bgDefault);
             p->drawText(pill, Qt::AlignCenter, rest);
             p->setRenderHint(QPainter::Antialiasing, false);
         }

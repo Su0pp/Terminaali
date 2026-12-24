@@ -4,6 +4,7 @@
 #include <QFont>
 #include <QHash>
 #include <QImage>
+#include <QSet>
 #include <QQuickPaintedItem>
 #include <QTimer>
 #include <QVariantList>
@@ -93,6 +94,11 @@ class TerminalView : public QQuickPaintedItem
     Q_PROPERTY(QColor hintColor MEMBER m_hintColor NOTIFY colorsChanged)
 
     Q_PROPERTY(bool images MEMBER m_imagesEnabled NOTIFY imagesChanged) // kitty graphics and sixel
+    // Programs setting and reading the clipboard (OSC 52)
+    Q_PROPERTY(bool clipboardWrite MEMBER m_clipboardWrite NOTIFY clipboardAccessChanged)
+    Q_PROPERTY(bool clipboardRead MEMBER m_clipboardRead NOTIFY clipboardAccessChanged)
+    // The background a program set with OSC 11; transparent if none did
+    Q_PROPERTY(QColor programBackground READ programBackground NOTIFY colorsChanged)
     Q_PROPERTY(bool escapeHides MEMBER m_escapeHides NOTIFY escapeHidesChanged) // the quick terminal
     Q_PROPERTY(int searchCount READ searchCount NOTIFY searchChanged)
     Q_PROPERTY(int searchIndex READ searchIndex NOTIFY searchChanged)
@@ -119,6 +125,7 @@ public:
     void setForeground(const QColor &c);
     QColor background() const { return m_bg; }
     void setBackground(const QColor &c);
+    QColor programBackground() const { return m_programColors.value(257, QColor(Qt::transparent)); }
     QVariantList ansiColors() const;
     void setAnsiColors(const QVariantList &colors);
 
@@ -209,6 +216,7 @@ signals:
     void commandStarted(const QString &command);
     void commandFinished(const QString &command, int exitCode, qreal seconds);
     void imagesChanged();
+    void clipboardAccessChanged();
     void escapeHidesChanged();
     void escapeHideRequested(); // Esc at an empty prompt, with escapeHides on
 
@@ -216,6 +224,7 @@ protected:
     void componentComplete() override;
     void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
     void keyPressEvent(QKeyEvent *event) override;
+    void keyReleaseEvent(QKeyEvent *e) override;
     void focusInEvent(QFocusEvent *event) override;
     void focusOutEvent(QFocusEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
@@ -461,6 +470,32 @@ private:
     QTimer m_repaintDelay;    // gathers output that arrives in pieces into one repaint
     void handleSync(QByteArray &data);
 
+    // Kitty keyboard protocol: what programs asked for, separately for each screen. The
+    // last entry is in effect.
+    std::vector<int> m_keyModes[2];
+    QSet<quint32> m_keysDown; // keys whose press the program got, so it gets the release too
+    int keyFlags() const { const auto &m = m_keyModes[m_altScreen]; return m.empty() ? 0 : m.back(); }
+    void keyModeCommand(char leader, int first, int second);
+    bool sendKittyKey(QKeyEvent *e, bool release);
+    // Sequences libvterm throws away, taken out of the output before it sees them
+    QByteArray m_heldCsi; // the start of one, split across two reads
+    size_t interceptCsi(const char *s, size_t n);
+
+    // Colours programs set (OSC 4, 10, 11, 12) over the theme's: 0–15 the palette,
+    // 256 text, 257 background, 258 cursor
+    QHash<int, QColor> m_programColors;
+    void colorCommand(int command, const QByteArray &data);
+    QColor currentColor(int which) const;
+
+    // OSC 52
+    bool m_clipboardWrite = true, m_clipboardRead = false;
+    QByteArray m_clipboardIn;
+    char m_selectionBuffer[4096];
+    static int cbSetClipboard(VTermSelectionMask mask, VTermStringFragment frag, void *user);
+    static int cbQueryClipboard(VTermSelectionMask mask, void *user);
+    QByteArray m_termcapBuf; // XTGETTCAP
+    void termcapReply(const QByteArray &names);
+
     // Inline images: kitty graphics protocol and sixel. A picture sits on the grid at an
     // absolute line, like the hyperlinks; the blank cells under it get a hidden character
     // of its own, so when the screen moves or gets erased we can tell where it went.
@@ -507,7 +542,6 @@ private:
     bool m_uploading = false;
     std::unique_ptr<graphics::SixelDecoder> m_sixel;
     QByteArray m_afterSequence; // cursor moves to feed libvterm once the current sequence ends
-    bool m_lastByteEsc = false;
     bool m_screenTouched = false;
     uint32_t m_nextMarker = 0;
     quint32 m_nextImageId = 0x7f000000;

@@ -10,6 +10,10 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Su0pp/Terminaali/actions/workflows/build.yml"><img src="https://github.com/Su0pp/Terminaali/actions/workflows/build.yml/badge.svg" alt="Build status"></a>
+</p>
+
+<p align="center">
   <img src="docs/screenshots/panes.png" alt="A tab split into three panes running yay, flatpak and fastfetch, next to a tab running btop">
 </p>
 
@@ -25,6 +29,11 @@ selection, and Powerline and block characters that line up exactly.
 - Full-screen programs (vim, htop, btop, less, tmux), with mouse support where the program asks for it
 - Synchronized output, so programs like btop redraw without flicker
 - Bracketed paste, focus reporting, window titles set by the shell
+- The kitty keyboard protocol, so programs can tell apart keys like Ctrl+I and Tab, or
+  Enter and Shift+Enter
+- Programs can put text on the clipboard, also over SSH (OSC 52)
+- Programs can ask for and change the colours (OSC 4, 10, 11 and 12), so they can match a
+  dark background
 - Powerline separators and block elements drawn to fit the grid exactly
 - Ligatures, wide characters and font fallback for symbols and emoji
 
@@ -315,6 +324,21 @@ Ctrl+L or a full-screen program redrawing. Each pane keeps at most 128 MB of pic
 dropping the oldest first. **Settings → Shell, tabs and windows → Pictures from programs**
 turns all of this off.
 
+### What programs can do
+
+Neovim, Helix, fish, tmux and others ask the terminal what it supports and use it by
+themselves:
+
+- **Keys:** all of the kitty keyboard protocol except event serials. Programs turn it on
+  while they run; the shell integration for bash and zsh turns it off again after one that
+  crashed. Terminaali's own shortcuts still come first.
+- **Clipboard:** text copied in Neovim or tmux reaches your clipboard, also from another
+  computer over SSH. For tmux, add `set -s set-clipboard on` to `~/.tmux.conf`. Reading the
+  clipboard is off, since any program, also on a computer you're logged in to, could then
+  see what you've copied. Both have a switch in **Settings → Shell, tabs and windows**.
+- **Colours:** programs can read the text, background, cursor, selection and palette colours,
+  and change them for their pane. `reset` brings the theme's colours back.
+
 ### Restoring windows, tabs and panes
 
 When Terminaali starts without a folder or command (from your app launcher or a keybind),
@@ -358,6 +382,8 @@ src/
   main.cpp           start-up, command line, settings that apply before the window opens
   terminalview.*     the terminal: libvterm, drawing, keyboard and mouse, scrollback, search
   terminalview_images.cpp  pictures on the grid: kitty graphics and sixel commands, placing, drawing
+  terminalview_programs.cpp  what programs ask for: keyboard protocol, clipboard, colours
+  keyencoder.*       the kitty keyboard protocol's codes
   graphics.*         decoding sixel and kitty graphics data
   ptyprocess.*       starts the shell on a pseudo-terminal and moves bytes in and out
   instance.*         one process for all windows: later launches hand their request over
@@ -375,7 +401,12 @@ qml/
 data/
   terminaali.svg     icon
   shell-integration/ scripts for fish, bash and zsh
+tools/
+  check.sh           runs Terminaali without a screen and checks that it works
 ```
+
+Every push and pull request is built on Arch Linux, Fedora and Ubuntu, and then checked with
+`tools/check.sh`. To run the same check on your own build: `sh tools/check.sh build/terminaali`.
 
 ## Credits
 

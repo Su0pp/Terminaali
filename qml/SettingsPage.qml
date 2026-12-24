@@ -322,8 +322,19 @@ Rectangle {
                 Row_ {
                     title: "Pictures from programs"
                     subtitle: "Shows images that programs draw with the kitty graphics protocol or sixel: chafa, timg, yazi, "
-                              + "fastfetch's logos, kitten icat and others. Each pane keeps at most 256 MB of them."
+                              + "fastfetch's logos, kitten icat and others. Each pane keeps at most 128 MB of them."
                     Switch { checked: Prefs.inlineImages; onToggled: Prefs.inlineImages = !Prefs.inlineImages }
+                }
+                Row_ {
+                    title: "Programs can copy"
+                    subtitle: "Lets programs put text on the clipboard, also over SSH: Neovim, tmux and others (OSC 52)"
+                    Switch { checked: Prefs.programsCopy; onToggled: Prefs.programsCopy = !Prefs.programsCopy }
+                }
+                Row_ {
+                    title: "Programs can read the clipboard"
+                    subtitle: "Lets any program in the terminal, also over SSH, read what you've copied without asking. "
+                              + "Pasting yourself works either way."
+                    Switch { checked: Prefs.programsPaste; onToggled: Prefs.programsPaste = !Prefs.programsPaste }
                 }
                 Row_ {
                     title: "Hide the tab bar with one tab"
