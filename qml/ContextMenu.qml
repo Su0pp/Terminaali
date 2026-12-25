@@ -1,13 +1,15 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import Terminaali
+import TerminaaliCore
 
 // Right-click menu in the Tokyo Night / Material 3 Expressive style
 Popup {
     id: menu
     property var terminal
     padding: 6
-    width: 230
+    width: 250
+    margins: 8 // stays inside the window
     modal: false
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
@@ -38,20 +40,20 @@ Popup {
     property int panes: 1
     contentItem: Column {
         spacing: 2
-        MenuEntry { label: "New tab"; shortcut: "Ctrl+Shift+T"; onTriggered: { menu.close(); menu.newTabRequested() } }
-        MenuEntry { label: "New window"; shortcut: "Ctrl+Shift+N"; onTriggered: { menu.close(); menu.newWindowRequested() } }
-        MenuEntry { label: "Split right"; shortcut: "Ctrl+Shift+E"; onTriggered: { menu.close(); menu.splitRequested("h") } }
-        MenuEntry { label: "Split down"; shortcut: "Ctrl+Shift+O"; onTriggered: { menu.close(); menu.splitRequested("v") } }
-        MenuEntry { label: "Move to new tab"; visible: menu.panes > 1; onTriggered: { menu.close(); menu.moveToNewTabRequested() } }
-        MenuEntry { label: "Close pane"; shortcut: "Ctrl+Shift+W"; visible: menu.panes > 1; onTriggered: { menu.close(); menu.closePaneRequested() } }
+        MenuEntry { label: "New tab"; shortcut: Shortcuts.labels.newTab; onTriggered: { menu.close(); menu.newTabRequested() } }
+        MenuEntry { label: "New window"; shortcut: Shortcuts.labels.newWindow; onTriggered: { menu.close(); menu.newWindowRequested() } }
+        MenuEntry { label: "Split right"; shortcut: Shortcuts.labels.splitRight; onTriggered: { menu.close(); menu.splitRequested("h") } }
+        MenuEntry { label: "Split down"; shortcut: Shortcuts.labels.splitDown; onTriggered: { menu.close(); menu.splitRequested("v") } }
+        MenuEntry { label: "Move to new tab"; shortcut: Shortcuts.labels.paneToNewTab; visible: menu.panes > 1; onTriggered: { menu.close(); menu.moveToNewTabRequested() } }
+        MenuEntry { label: "Close pane"; shortcut: Shortcuts.labels.closePane; visible: menu.panes > 1; onTriggered: { menu.close(); menu.closePaneRequested() } }
         Item { width: parent.width; height: 9; Rectangle { anchors.centerIn: parent; width: parent.width - 16; height: 1; color: Theme.surfaceHigh } }
         MenuEntry {
-            label: "Copy"; shortcut: "Ctrl+Shift+C"
+            label: "Copy"; shortcut: Shortcuts.labels.copy
             enabled: !!menu.terminal && menu.terminal.hasSelection
             onTriggered: { menu.terminal.copy(); menu.close() }
         }
-        MenuEntry { label: "Paste"; shortcut: "Ctrl+Shift+V"; onTriggered: { menu.terminal.paste(); menu.close() } }
-        MenuEntry { label: "Select all"; shortcut: "Ctrl+Shift+A"; onTriggered: { menu.terminal.selectAll(); menu.close() } }
+        MenuEntry { label: "Paste"; shortcut: Shortcuts.labels.paste; onTriggered: { menu.terminal.paste(); menu.close() } }
+        MenuEntry { label: "Select all"; shortcut: Shortcuts.labels.selectAll; onTriggered: { menu.terminal.selectAll(); menu.close() } }
         MenuEntry {
             label: "Copy this command's output"
             visible: menu.commandIndex >= 0 && !!menu.terminal && menu.terminal.commandOutput(menu.commandIndex).length > 0
@@ -62,9 +64,9 @@ Popup {
             visible: menu.commandIndex >= 0 && !!menu.terminal && menu.terminal.commandText(menu.commandIndex).length > 0
             onTriggered: { menu.terminal.copyText(menu.terminal.commandText(menu.commandIndex)); menu.close() }
         }
-        MenuEntry { label: "Search"; shortcut: "Ctrl+Shift+F"; onTriggered: { menu.close(); menu.searchRequested() } }
-        MenuEntry { label: "Command history"; shortcut: "Ctrl+Shift+L"; onTriggered: { menu.close(); menu.historyRequested() } }
-        MenuEntry { label: "Pick with hints"; shortcut: "Ctrl+Shift+H"; onTriggered: { menu.close(); menu.terminal.forceActiveFocus(); menu.terminal.startHints() } }
+        MenuEntry { label: "Search"; shortcut: Shortcuts.labels.search; onTriggered: { menu.close(); menu.searchRequested() } }
+        MenuEntry { label: "Command history"; shortcut: Shortcuts.labels.history; onTriggered: { menu.close(); menu.historyRequested() } }
+        MenuEntry { label: "Pick with hints"; shortcut: Shortcuts.labels.hints; onTriggered: { menu.close(); menu.terminal.forceActiveFocus(); menu.terminal.startHints() } }
         Item { width: parent.width; height: 9; Rectangle { anchors.centerIn: parent; width: parent.width - 16; height: 1; color: Theme.surfaceHigh } }
         MenuEntry {
             label: "Open link"
@@ -76,9 +78,9 @@ Popup {
             visible: menu.link.length > 0
             onTriggered: { menu.terminal.copyText(menu.link); menu.close() }
         }
-        MenuEntry { label: "Settings"; shortcut: "Ctrl+,"; onTriggered: { menu.close(); menu.settingsRequested() } }
+        MenuEntry { label: "Settings"; shortcut: Shortcuts.labels.settings; onTriggered: { menu.close(); menu.settingsRequested() } }
         MenuEntry {
-            label: "Clear scrollback"
+            label: "Clear scrollback"; shortcut: Shortcuts.labels.clearScrollback
             enabled: !!menu.terminal && menu.terminal.scrollbackSize > 0
             onTriggered: { menu.terminal.clearScrollback(); menu.close() }
         }

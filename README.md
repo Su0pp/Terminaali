@@ -87,6 +87,7 @@ selection, and Powerline and block characters that line up exactly.
 - See-through background, for compositors that blur behind windows (such as Hyprland)
 
 **Look and settings**
+- Every keyboard shortcut can be changed, removed or given more keys
 - Tokyo Night colours, or colours taken from your wallpaper that update live when it changes
 - A settings page for colours, opacity, font, size, line height, cursor, scrolling, shell, alerts and more
 - Optional CPU drawing, which uses about 100 MB less memory by not loading the GPU driver
@@ -237,6 +238,15 @@ to rename them.
 |---|---|
 | Drag a divider | Resize; double-click it for an even split |
 | Ctrl+Shift+drag in a pane, or drag the grip at its top | Move the pane: onto a side of another pane, onto its middle to swap them, onto a tab, or onto + for a new tab |
+
+### Changing the keys
+
+The keys above are the defaults. **Settings → Keyboard → Edit shortcuts** lists them all:
+click one and press the new keys, or add a second set with **+**. A few actions have no keys
+to begin with, such as moving a pane to a new tab or clearing the scrollback. The ones you
+change are kept in the settings file under `[shortcuts]`, for example
+`newTab=Ctrl+Shift+T; F2`, or `none` for no keys. Keys your compositor uses never reach
+Terminaali.
 
 ## Configuration
 
@@ -391,6 +401,7 @@ src/
   terminalview.*     the terminal: libvterm, drawing, keyboard and mouse, scrollback, search
   terminalview_images.cpp  pictures on the grid: kitty graphics and sixel commands, placing, drawing
   terminalview_programs.cpp  what programs ask for: keyboard protocol, clipboard, colours
+  shortcuts.*        every keyboard shortcut, its default keys and the ones you picked
   keyencoder.*       the kitty keyboard protocol's codes
   graphics.*         decoding sixel and kitty graphics data
   ptyprocess.*       starts the shell on a pseudo-terminal and moves bytes in and out

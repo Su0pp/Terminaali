@@ -235,7 +235,7 @@ Rectangle {
                 }
                 Row_ {
                     title: "Size"
-                    subtitle: Prefs.fontSize.toFixed(1) + " pt · Ctrl+= and Ctrl+- change it for one pane"
+                    subtitle: Prefs.fontSize.toFixed(1) + " pt · Ctrl+wheel changes it for one pane"
                     ValueSlider { from: 8; to: 20; stepSize: 0.5; value: Prefs.fontSize; onMoved: (v) => Prefs.fontSize = v }
                 }
                 Row_ {
@@ -313,8 +313,8 @@ Rectangle {
                 }
                 Row_ {
                     title: "Shell integration"
-                    subtitle: "Marks each command so you can jump between prompts (Ctrl+Shift+↑/↓), select a command's output "
-                              + "(Ctrl+Shift+G, or click its mark) and get its exit status in notifications. Automatic for fish in new tabs; "
+                    subtitle: "Marks each command so you can jump between prompts, select a command's output "
+                              + "(click its mark), see the command history and get its exit status in notifications. Automatic for fish in new tabs; "
                               + "for bash or zsh add this to ~/.bashrc or ~/.zshrc:\n"
                               + "[ -n \"$TERMINAALI_SHELL_INTEGRATION\" ] && source \"$TERMINAALI_SHELL_INTEGRATION/terminaali.bash\" (or .zsh)"
                     Switch { checked: Prefs.shellIntegration; onToggled: Prefs.shellIntegration = !Prefs.shellIntegration }
@@ -344,7 +344,7 @@ Rectangle {
                 }
                 Row_ {
                     title: "Hide the tab bar with one tab"
-                    subtitle: "It comes back when you open a second tab. Settings stay on Ctrl+, and the right-click menu."
+                    subtitle: "It comes back when you open a second tab. Settings stay in the right-click menu."
                     Switch { checked: Prefs.hideTabBar; onToggled: Prefs.hideTabBar = !Prefs.hideTabBar }
                 }
                 Row_ {
@@ -360,6 +360,22 @@ Rectangle {
                         options: [{ label: "Current folder", value: "current" }, { label: "Home", value: "home" }]
                         value: Prefs.newTabDir
                         onPicked: (v) => Prefs.newTabDir = v
+                    }
+                }
+            }
+
+            Group {
+                title: "Keyboard"
+                Row_ {
+                    title: "Shortcuts"
+                    subtitle: "See them all and pick your own"
+                    Rectangle {
+                        width: editLabel.implicitWidth + 36; height: 40
+                        radius: editArea.pressed ? 12 : 20
+                        color: editArea.containsMouse ? Qt.lighter(Theme.blue, 1.08) : Theme.blue
+                        Behavior on radius { NumberAnimation { duration: Theme.fast } }
+                        Text { id: editLabel; anchors.centerIn: parent; text: "Edit shortcuts"; color: Theme.crust; font { family: Theme.uiFont; pixelSize: 14; weight: Font.DemiBold } }
+                        MouseArea { id: editArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: page.showShortcuts() }
                     }
                 }
             }
@@ -467,6 +483,16 @@ Rectangle {
                 }
             }
         }
+    }
+
+    // ---- shortcuts, a page of their own over this one
+
+    function showShortcuts() { shortcutsLoader.active = true; shortcutsLoader.item.show() }
+    Loader {
+        id: shortcutsLoader
+        anchors.fill: parent
+        active: false
+        sourceComponent: Component { ShortcutsPage { onClosed: page.forceActiveFocus() } }
     }
 
     // ---- font picker

@@ -873,8 +873,8 @@ Window {
         function hide() { if (settingsLoader.item) settingsLoader.item.hide() }
     }
     // For main.cpp's test snapshots
-    function showPage(name: string) { if (name === "settings") settingsPage.show(); else if (name === "history") toggleHistory() }
-    Shortcut { sequence: "Ctrl+,"; onActivated: settingsPage.open ? settingsPage.hide() : settingsPage.show() }
+    function showPage(name: string) { if (name === "settings") settingsPage.show(); else if (name === "history") toggleHistory()
+        else if (name === "shortcuts") { settingsPage.show(); settingsLoader.item.showShortcuts() } }
 
     // ---------------------------------------------------------------- popups
 
@@ -906,44 +906,41 @@ Window {
 
     // ---------------------------------------------------------------- keyboard
 
-    Shortcut { sequence: "Ctrl+Shift+T"; onActivated: window.newTab() }
-    Shortcut { sequence: "Ctrl+Shift+N"; onActivated: window.app.openWindow(window.focusedDirectory()) }
-    Shortcut { sequence: "Ctrl+Shift+W"; onActivated: if (window.focusedSession) window.requestClosePane(window.focusedSession.uid) }
-    Shortcut { sequence: "Ctrl+Shift+Q"; onActivated: window.requestCloseTab(window.currentTab) }
-    Shortcut { sequence: "Ctrl+Shift+E"; onActivated: window.split("h") }
-    Shortcut { sequence: "Ctrl+Shift+O"; onActivated: window.split("v") }
-    Shortcut { sequence: "Ctrl+Shift+Z"; onActivated: window.toggleZoom() }
-    Shortcut { sequence: "Ctrl+Shift+F"; onActivated: if (window.focusedSession) window.focusedSession.openSearch() }
-    Shortcut { sequence: "Ctrl+Shift+L"; onActivated: window.toggleHistory() }
-    Shortcut { sequence: "Ctrl+Alt+Shift+Left"; onActivated: window.swapToward(-1, 0) }
-    Shortcut { sequence: "Ctrl+Alt+Shift+Right"; onActivated: window.swapToward(1, 0) }
-    Shortcut { sequence: "Ctrl+Alt+Shift+Up"; onActivated: window.swapToward(0, -1) }
-    Shortcut { sequence: "Ctrl+Alt+Shift+Down"; onActivated: window.swapToward(0, 1) }
-    Shortcut { sequence: "Ctrl+Alt+Left"; onActivated: window.focusToward(-1, 0) }
-    Shortcut { sequence: "Ctrl+Alt+Right"; onActivated: window.focusToward(1, 0) }
-    Shortcut { sequence: "Ctrl+Alt+Up"; onActivated: window.focusToward(0, -1) }
-    Shortcut { sequence: "Ctrl+Alt+Down"; onActivated: window.focusToward(0, 1) }
-    // (activatedAmbiguously too: Qt counts Ctrl+Tab and Ctrl+Shift+Tab as overlapping)
-    Shortcut {
-        sequences: ["Ctrl+Tab", "Ctrl+PgDown"]
-        onActivated: window.selectTab(window.indexOfTab(window.currentTab) + 1)
-        onActivatedAmbiguously: activated()
+    // Which keys do what is in Shortcuts (src/shortcuts.cpp); the ones for a terminal alone
+    // (copy, scroll, zoom…) go to TerminalView
+    Connections {
+        target: Shortcuts
+        function onActivated(target, id) { if (target === window && !confirm.opened) window.runShortcut(id) }
     }
-    Shortcut {
-        sequences: ["Ctrl+Shift+Tab", "Ctrl+PgUp"]
-        onActivated: window.selectTab(window.indexOfTab(window.currentTab) - 1)
-        onActivatedAmbiguously: activated()
-    }
-    Shortcut { sequence: "Ctrl+Shift+PgDown"; onActivated: window.moveTab(1) }
-    Shortcut { sequence: "Ctrl+Shift+PgUp"; onActivated: window.moveTab(-1) }
-    Shortcut { sequence: "Ctrl+Shift+R"; onActivated: tabStrip.startRename(window.currentTab) }
-    Instantiator {
-        model: 9
-        delegate: Shortcut {
-            required property int index
-            sequence: "Alt+" + (index + 1)
-            // Alt+9 is always the last tab
-            onActivated: window.selectTab(index === 8 ? tabs.count - 1 : Math.min(index, tabs.count - 1))
+    function runShortcut(id) {
+        const pane = focusedSession
+        switch (id) {
+        case "newWindow": app.openWindow(focusedDirectory()); break
+        case "newTab": newTab(); break
+        case "closeTab": requestCloseTab(currentTab); break
+        case "nextTab": selectTab(indexOfTab(currentTab) + 1); break
+        case "previousTab": selectTab(indexOfTab(currentTab) - 1); break
+        case "moveTabLeft": moveTab(-1); break
+        case "moveTabRight": moveTab(1); break
+        case "renameTab": tabStrip.startRename(currentTab); break
+        case "settings": settingsPage.open ? settingsPage.hide() : settingsPage.show(); break
+        case "splitRight": split("h"); break
+        case "splitDown": split("v"); break
+        case "closePane": if (pane) requestClosePane(pane.uid); break
+        case "zoomPane": toggleZoom(); break
+        case "paneToNewTab": if (pane && sessionsIn(currentTab).length > 1) paneToNewTab(pane.uid); break
+        case "focusLeft": focusToward(-1, 0); break
+        case "focusRight": focusToward(1, 0); break
+        case "focusUp": focusToward(0, -1); break
+        case "focusDown": focusToward(0, 1); break
+        case "swapLeft": swapToward(-1, 0); break
+        case "swapRight": swapToward(1, 0); break
+        case "swapUp": swapToward(0, -1); break
+        case "swapDown": swapToward(0, 1); break
+        case "search": if (pane) pane.openSearch(); break
+        case "history": toggleHistory(); break
+        case "lastTab": selectTab(tabs.count - 1); break
+        default: if (id.startsWith("tab")) selectTab(Math.min(Number(id.substring(3)), tabs.count) - 1)
         }
     }
 
@@ -1067,6 +1064,7 @@ Window {
     }
 
     Component.onCompleted: {
+        Shortcuts.attach(window)
         if (!(restoreData && restore(restoreData)))
             newTab(startDirectory, startProgram, startArguments)
         trimLater.interval = 4000 // and once start-up has settled

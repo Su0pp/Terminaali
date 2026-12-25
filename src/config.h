@@ -21,6 +21,7 @@ public:
 
     Q_INVOKABLE QVariant value(const QString &key, const QVariant &fallback) const;
     Q_INVOKABLE void setValue(const QString &key, const QVariant &value);
+    void remove(const QString &key) { m_settings.remove(key); } // back to the default
     Q_INVOKABLE void reset();
     // Installed fonts where every character is the same width
     Q_INVOKABLE QStringList monospaceFamilies() const;

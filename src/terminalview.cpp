@@ -1,6 +1,7 @@
 #include "terminalview.h"
 #include "graphics.h"
 #include "keyencoder.h"
+#include "shortcuts.h"
 #include "ptyprocess.h"
 
 #include <QClipboard>
@@ -1859,6 +1860,31 @@ bool TerminalView::escapeIsFree()
     return true;
 }
 
+// False if it doesn't apply right now, and the key should go to the program instead
+bool TerminalView::runShortcut(const QString &id)
+{
+    auto is = [&id](const char *name) { return id == QLatin1String(name); };
+    if (is("hints")) startHints();
+    else if (is("paste")) paste();
+    else if (is("copy")) copy();
+    else if (is("selectAll")) selectAll();
+    else if (is("zoomIn")) zoom(1);
+    else if (is("zoomOut")) zoom(-1);
+    else if (is("zoomReset")) resetZoom();
+    else if (m_altScreen) return false; // full-screen programs have no scrollback
+    else if (is("pageUp")) scrollBy(m_rows - 1);
+    else if (is("pageDown")) scrollBy(-(m_rows - 1));
+    // With shell integration these jump between prompts, otherwise they scroll a line
+    else if (is("previousPrompt")) hasShellIntegration() ? jumpToPrompt(-1) : scrollBy(1);
+    else if (is("nextPrompt")) hasShellIntegration() ? jumpToPrompt(1) : scrollBy(-1);
+    else if (is("selectOutput")) selectCommandOutput(lastFinishedCommand());
+    else if (is("scrollTop")) scrollTo(m_sb.size(), true);
+    else if (is("scrollBottom")) scrollTo(0, true);
+    else if (is("clearScrollback")) clearScrollback();
+    else return false;
+    return true;
+}
+
 void TerminalView::keyPressEvent(QKeyEvent *e)
 {
     const Qt::KeyboardModifiers mods = e->modifiers() & ~Qt::KeypadModifier;
@@ -1901,26 +1927,11 @@ void TerminalView::keyPressEvent(QKeyEvent *e)
         return handled();
     }
 
-    // Terminaali's own shortcuts
-    if (ctrl && shift && key == Qt::Key_H) { startHints(); return handled(); }
-    if (ctrl && shift && key == Qt::Key_V) { paste(); return handled(); }
-    if (ctrl && shift && key == Qt::Key_C) { copy(); return handled(); }
-    if (ctrl && shift && key == Qt::Key_A) { selectAll(); return handled(); }
-    if (shift && !ctrl && key == Qt::Key_Insert) { paste(); return handled(); }
-    if (ctrl && !alt && (key == Qt::Key_Equal || key == Qt::Key_Plus)) { zoom(1); return handled(); }
-    if (ctrl && !alt && !shift && key == Qt::Key_Minus) { zoom(-1); return handled(); }
-    if (ctrl && !alt && !shift && key == Qt::Key_0) { resetZoom(); return handled(); }
-    if (!m_altScreen && shift && !ctrl && !alt) {
-        if (key == Qt::Key_PageUp) { scrollBy(m_rows - 1); return handled(); }
-        if (key == Qt::Key_PageDown) { scrollBy(-(m_rows - 1)); return handled(); }
-    }
-    if (!m_altScreen && ctrl && shift && !alt) {
-        // With shell integration these jump between prompts, otherwise they scroll a line
-        if (key == Qt::Key_Up) { hasShellIntegration() ? jumpToPrompt(-1) : scrollBy(1); return handled(); }
-        if (key == Qt::Key_Down) { hasShellIntegration() ? jumpToPrompt(1) : scrollBy(-1); return handled(); }
-        if (key == Qt::Key_G) { selectCommandOutput(lastFinishedCommand()); return handled(); }
-        if (key == Qt::Key_Home) { scrollTo(m_sb.size(), true); return handled(); }
-        if (key == Qt::Key_End) { scrollTo(0, true); return handled(); }
+    // Terminaali's own shortcuts (the rest belong to the window and never get here)
+    if (const Shortcuts *all = Shortcuts::instance()) {
+        const QString action = all->match(e, Shortcuts::Terminal);
+        if (!action.isEmpty() && runShortcut(action))
+            return handled();
     }
 
     // A program asked for the kitty keyboard protocol

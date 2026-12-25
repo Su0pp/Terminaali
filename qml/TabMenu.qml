@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import Terminaali
+import TerminaaliCore
 
 // Right-click menu for a tab
 Popup {
@@ -10,6 +11,7 @@ Popup {
     signal closeTab(int uid)
     signal closeOthers(int uid)
     padding: 6
+    margins: 8 // stays inside the window
     width: 210
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
@@ -27,8 +29,8 @@ Popup {
     }
     contentItem: Column {
         spacing: 2
-        MenuEntry { label: "Rename"; shortcut: "Ctrl+Shift+R"; onTriggered: { menu.close(); menu.rename(menu.uid) } }
+        MenuEntry { label: "Rename"; shortcut: Shortcuts.labels.renameTab; onTriggered: { menu.close(); menu.rename(menu.uid) } }
         MenuEntry { label: "Close others"; onTriggered: { menu.close(); menu.closeOthers(menu.uid) } }
-        MenuEntry { label: "Close tab"; shortcut: "Ctrl+Shift+Q"; onTriggered: { menu.close(); menu.closeTab(menu.uid) } }
+        MenuEntry { label: "Close tab"; shortcut: Shortcuts.labels.closeTab; onTriggered: { menu.close(); menu.closeTab(menu.uid) } }
     }
 }

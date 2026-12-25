@@ -12,6 +12,7 @@
 #include "config.h"
 #include "instance.h"
 #include "quickpanel.h"
+#include "shortcuts.h"
 #include "terminalview.h"
 
 #include <QFile>
@@ -197,6 +198,8 @@ int main(int argc, char *argv[])
     Config config;
     qmlRegisterSingletonInstance("TerminaaliCore", 1, 0, "ColorScheme", &scheme);
     qmlRegisterSingletonInstance("TerminaaliCore", 1, 0, "Config", &config);
+    Shortcuts shortcuts(&config);
+    qmlRegisterSingletonInstance("TerminaaliCore", 1, 0, "Shortcuts", &shortcuts);
     qmlRegisterSingletonInstance("TerminaaliCore", 1, 0, "Instance", &instance);
     QuickPanel quickPanel;
     qmlRegisterSingletonInstance("TerminaaliCore", 1, 0, "QuickPanel", &quickPanel);

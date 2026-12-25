@@ -46,6 +46,7 @@ timeout 20 "$bin" --version >"$tmp/log" 2>&1 && grep -q '^terminaali [0-9]' "$tm
 
 snapshot "a window" ""
 snapshot "the settings page" settings
+snapshot "the shortcuts page" shortcuts
 snapshot "the command history" history
 snapshot "the quick terminal" "" --quick
 

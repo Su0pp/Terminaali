@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(terminaali VERSION 0.13.0 LANGUAGES CXX)
+project(terminaali VERSION 0.14.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -18,6 +18,7 @@ qt_add_executable(terminaali
     src/ptyprocess.h src/ptyprocess.cpp
     src/terminalview.h src/terminalview.cpp src/terminalview_images.cpp src/terminalview_programs.cpp
     src/keyencoder.h src/keyencoder.cpp
+    src/shortcuts.h src/shortcuts.cpp
     src/graphics.h src/graphics.cpp
     src/notifier.h src/notifier.cpp
     src/colorscheme.h src/colorscheme.cpp
@@ -43,7 +44,7 @@ qt_add_qml_module(terminaali
         qml/TabStrip.qml
         qml/Session.qml
         qml/SearchBar.qml
-        qml/HistoryPanel.qml qml/StickyCommand.qml
+        qml/ShortcutsPage.qml qml/HistoryPanel.qml qml/StickyCommand.qml
         qml/ConfirmDialog.qml
         qml/Prefs.qml
         qml/Switch.qml
