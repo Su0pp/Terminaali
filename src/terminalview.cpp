@@ -127,7 +127,8 @@ TerminalView::TerminalView(QQuickItem *parent)
     vterm_state_set_selection_callbacks(m_state, &clipboard, this, m_selectionBuffer, sizeof m_selectionBuffer);
     vterm_screen_set_damage_merge(m_screen, VTERM_DAMAGE_SCREEN);
     vterm_screen_enable_altscreen(m_screen, 1);
-    vterm_screen_enable_reflow(m_screen, true); // rewrap lines when the width changes
+    // Lines are rewrapped in terminalview_reflow.cpp, not by libvterm
+    vterm_screen_enable_reflow(m_screen, false);
     vterm_screen_reset(m_screen, 1);
     applyColors();
     updateFontMetrics();
@@ -274,17 +275,27 @@ void TerminalView::updateFontMetrics()
     requestPaint();
 }
 
-void TerminalView::updateGrid()
+void TerminalView::updateGrid(bool force)
 {
     const int cols = qMax(2, int(width() / m_cellW));
-    const int rows = qMax(1, int(height() / m_cellH));
+    const int rows = qMax(2, int(height() / m_cellH)); // libvterm loses lines with only one
     if (cols == m_cols && rows == m_rows)
         return;
+    if (m_inString && !force) {
+        // Half of a picture or a title has arrived, and moving the cursor now would break it
+        // off: wait for the rest, though not for long
+        if (!m_gridWaiting) {
+            m_gridWaiting = true;
+            QTimer::singleShot(300, this, [this] { if (m_gridWaiting) updateGrid(true); });
+        }
+        return;
+    }
+    m_gridWaiting = false;
     m_cols = cols;
     m_rows = rows;
     clearSelection();
     m_link = Link();
-    vterm_set_size(m_vt, rows, cols);
+    resizeScreen(rows, cols);
     vterm_screen_flush_damage(m_screen);
     setScrollPos(qMin(m_scrollPos, qreal(m_sb.size())));
     m_scrollTarget = m_scrollPos;
@@ -454,6 +465,8 @@ void TerminalView::onReceived(const QByteArray &data)
     QByteArray bytes = data;
     handleSync(bytes);
     feedInput(bytes.constData(), size_t(bytes.size()));
+    if (m_gridWaiting && !m_inString)
+        updateGrid();
     vterm_screen_flush_damage(m_screen);
     if (!m_images.empty() && m_screenTouched)
         checkImages();
@@ -606,86 +619,6 @@ int TerminalView::cbSetTermProp(VTermProp prop, VTermValue *val, void *user)
     return 1;
 }
 
-int TerminalView::cbPushLine(int cols, const VTermScreenCell *cells, void *user)
-{
-    auto *self = static_cast<TerminalView *>(user);
-    SbLine line;
-    // Drop blank cells at the end; most lines are much shorter than the window.
-    int used = cols;
-    while (used > 0 && cells[used - 1].chars[0] == 0 && VTERM_COLOR_IS_DEFAULT_BG(&cells[used - 1].bg)
-           && !cells[used - 1].attrs.reverse)
-        --used;
-    line.cells.resize(size_t(used));
-    for (int i = 0; i < used; ++i) {
-        SbCell &c = line.cells[size_t(i)];
-        c.ch = cells[i].chars[0];
-        c.combining = c.ch && c.ch != kWideFiller ? cells[i].chars[1] : 0;
-        c.fg = cells[i].fg;
-        c.bg = cells[i].bg;
-        c.attrs = cells[i].attrs;
-        c.width = cells[i].width;
-    }
-    // Text that ran right up to the edge wrapped onto the next line.
-    int visible = used; // the hidden marks under a picture don't make a line run on
-    while (visible > 0 && graphics::isMarker(cells[visible - 1].chars[0]))
-        --visible;
-    line.wraps = visible == cols && cols > 0;
-    self->m_screenTouched = true;
-    self->m_sb.push_back(std::move(line));
-    if (self->m_scrollPos > 0) {
-        // Scrolled back: keep what's on screen still while new output arrives.
-        self->m_scrollPos += 1;
-        self->m_scrollTarget += 1;
-    }
-    while (int(self->m_sb.size()) > qMax(0, self->m_sbLimit)) {
-        self->m_sb.pop_front();
-        ++self->m_dropped;
-    }
-    while (!self->m_commands.empty() && self->m_commands.front().promptLine < self->m_dropped)
-        self->m_commands.erase(self->m_commands.begin());
-    while (!self->m_hyperlinks.empty() && self->m_hyperlinks.front().start.line < self->m_dropped)
-        self->m_hyperlinks.erase(self->m_hyperlinks.begin());
-    self->m_scrollPos = qMin(self->m_scrollPos, qreal(self->m_sb.size()));
-    self->m_scrollTarget = qMin(self->m_scrollTarget, qreal(self->m_sb.size()));
-    emit self->scrollChanged();
-    return 1;
-}
-
-int TerminalView::cbPopLine(int cols, VTermScreenCell *cells, void *user)
-{
-    // The window grew taller (or wider, with rewrapping): hand lines back to the screen.
-    auto *self = static_cast<TerminalView *>(user);
-    if (self->m_sb.empty())
-        return 0;
-    const SbLine line = std::move(self->m_sb.back());
-    self->m_sb.pop_back();
-    VTermColor fg, bg;
-    vterm_state_get_default_colors(self->m_state, &fg, &bg);
-    fg.type |= VTERM_COLOR_DEFAULT_FG;
-    bg.type |= VTERM_COLOR_DEFAULT_BG;
-    for (int i = 0; i < cols; ++i) {
-        VTermScreenCell &c = cells[i];
-        std::memset(&c, 0, sizeof c);
-        if (i < int(line.cells.size())) {
-            const SbCell &s = line.cells[size_t(i)];
-            c.chars[0] = s.ch;
-            c.chars[1] = s.combining;
-            c.width = s.width;
-            c.attrs = s.attrs;
-            c.fg = s.fg;
-            c.bg = s.bg;
-        } else {
-            c.width = 1;
-            c.fg = fg;
-            c.bg = bg;
-        }
-    }
-    self->m_scrollPos = qMin(self->m_scrollPos, qreal(self->m_sb.size()));
-    self->m_scrollTarget = qMin(self->m_scrollTarget, qreal(self->m_sb.size()));
-    emit self->scrollChanged();
-    return 1;
-}
-
 int TerminalView::cbClearScrollback(void *user)
 {
     static_cast<TerminalView *>(user)->clearScrollback();
@@ -736,6 +669,13 @@ void TerminalView::readCell(int virt, int col, VTermScreenCell &out) const
     out.width = 1;
     if (virt >= sb) {
         vterm_screen_get_cell(m_screen, VTermPos{virt - sb, col}, &out);
+        if (out.chars[0] == kWideFiller && col > 0) { // libvterm doesn't always colour these
+            VTermScreenCell left;
+            vterm_screen_get_cell(m_screen, VTermPos{virt - sb, col - 1}, &left);
+            out.fg = left.fg;
+            out.bg = left.bg;
+            out.attrs = left.attrs;
+        }
     } else if (virt >= 0 && col < int(m_sb[size_t(virt)].cells.size())) {
         const SbCell &c = m_sb[size_t(virt)].cells[size_t(col)];
         out.chars[0] = c.ch;
@@ -875,6 +815,20 @@ QByteArray sgrColor(const VTermColor &c, bool fg)
 }
 } // namespace
 
+// A cell's look as SGR parameters
+QByteArray TerminalView::cellSgr(const VTermScreenCellAttrs &a, const VTermColor &fg, const VTermColor &bg)
+{
+    QByteArray sgr = "0";
+    if (a.bold) sgr += ";1";
+    if (a.italic) sgr += ";3";
+    if (a.underline == 1) sgr += ";4";
+    else if (a.underline == 2) sgr += ";21";
+    else if (a.underline == 3) sgr += ";4:3";
+    if (a.reverse) sgr += ";7";
+    if (a.strike) sgr += ";9";
+    return sgr + ';' + sgrColor(fg, true) + ';' + sgrColor(bg, false);
+}
+
 QString TerminalView::saveContent(int maxLines) const
 {
     // Up to (not including) the prompt the shell is showing now: the new shell draws its own
@@ -893,8 +847,11 @@ QString TerminalView::saveContent(int maxLines) const
     for (int v = start; v < end; ++v) {
         // Find where the line's text (or coloured background) ends
         int used = m_cols;
+        const bool goesOn = v + 1 < end && lineContinues(v + 1);
         while (used > 0) {
             readCell(v, used - 1, c);
+            if (goesOn && c.chars[0] == ' ')
+                break; // a space between two words, not the end
             if (c.chars[0] != 0 && c.chars[0] != ' ')
                 break;
             if (!VTERM_COLOR_IS_DEFAULT_BG(&c.bg) || c.attrs.reverse)
@@ -905,15 +862,7 @@ QString TerminalView::saveContent(int maxLines) const
             readCell(v, col, c);
             if (c.chars[0] == 0xffffffffu)
                 continue; // right half of a wide character
-            QByteArray sgr = "0";
-            if (c.attrs.bold) sgr += ";1";
-            if (c.attrs.italic) sgr += ";3";
-            if (c.attrs.underline == 1) sgr += ";4";
-            else if (c.attrs.underline == 2) sgr += ";21";
-            else if (c.attrs.underline == 3) sgr += ";4:3";
-            if (c.attrs.reverse) sgr += ";7";
-            if (c.attrs.strike) sgr += ";9";
-            sgr += ';' + sgrColor(c.fg, true) + ';' + sgrColor(c.bg, false);
+            const QByteArray sgr = cellSgr(c.attrs, c.fg, c.bg);
             if (sgr != lastSgr) {
                 out += "\x1b[" + sgr + 'm';
                 lastSgr = sgr;

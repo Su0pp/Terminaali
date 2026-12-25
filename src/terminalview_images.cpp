@@ -41,9 +41,12 @@ QByteArray sgrColor(const VTermColor &c, bool fg)
     return (fg ? ";38;2;" : ";48;2;") + num(c.rgb.red) + ';' + num(c.rgb.green) + ';' + num(c.rgb.blue);
 }
 
+} // namespace
+
 // The program's pen as SGR, to put back after writing the hidden characters with a plain one
-QByteArray penSgr(VTermState *state)
+QByteArray TerminalView::penSgr() const
 {
+    VTermState *state = m_state;
     QByteArray s = "\x1b[0";
     VTermValue v;
     auto flag = [&](VTermAttr attr, const char *code) {
@@ -69,7 +72,6 @@ QByteArray penSgr(VTermState *state)
         s += sgrColor(v.color, false);
     return s + 'm';
 }
-} // namespace
 
 qreal TerminalView::deviceRatio() const
 {
@@ -88,6 +90,17 @@ void TerminalView::feedInput(const char *s, size_t n)
         joined.append(s, qsizetype(n));
         s = joined.constData();
         n = size_t(joined.size());
+    }
+    // Does it end in the middle of a string (OSC, DCS, APC, PM, SOS)? The last ESC tells, or
+    // the one before if that's the last byte: it may only be the start of the string's end.
+    if (n > 0) {
+        size_t e = uchar(s[n - 1]) == 0x1b ? n - 1 : n;
+        while (e > 0 && uchar(s[e - 1]) != 0x1b)
+            --e;
+        if (e > 0 && e < n)
+            m_inString = std::memchr("]P_^X", s[e], 5) != nullptr;
+        if (m_inString && std::memchr(s + e, 0x07, n - e))
+            m_inString = false;
     }
     auto write = [this](const char *p, size_t len) {
         if (len)
@@ -132,9 +145,53 @@ void TerminalView::feedInput(const char *s, size_t n)
                 return;
             }
             from = at = esc + used;
+        } else if (next == '[' && s[esc + 2] == '?') { // private modes: is it the other screen?
+            size_t end = esc + 3;
+            while (end < n && uchar(s[end]) >= 0x20 && uchar(s[end]) < 0x40)
+                ++end;
+            if (end == n)
+                break; // held back below
+            const char final = s[end];
+            const QList<QByteArray> modes = QByteArray(s + esc + 3, qsizetype(end - esc - 3)).split(';');
+            if ((final == 'h' || final == 'l') && (modes.contains("1049") || modes.contains("1047"))) {
+                write(s + from, esc - from);
+                if (final == 'h')
+                    enteringAltScreen();
+                write(s + esc, end + 1 - esc);
+                if (final == 'l')
+                    leftAltScreen();
+                from = end + 1;
+            }
+            at = end + 1;
         } else {
             at = esc + 1;
         }
+    }
+    // The end may be the start of a sequence. Keep it for next time, so that nothing of ours
+    // can come in between.
+    size_t last = n;
+    while (last > from && uchar(s[last - 1]) != 0x1b && n - last < 64)
+        --last;
+    if (last > from && uchar(s[last - 1]) == 0x1b && last < n && s[last] == '[') {
+        size_t end = last + 1;
+        while (end < n && uchar(s[end]) >= 0x20 && uchar(s[end]) < 0x40)
+            ++end;
+        if (end == n) {
+            m_heldCsi = QByteArray(s + last - 1, qsizetype(n - last + 1));
+            n = last - 1;
+        }
+    }
+    // Same for a character that's only partly here
+    for (size_t back = 1; back <= 3 && n >= from + back; ++back) {
+        const uchar c = uchar(s[n - back]);
+        if ((c & 0xc0) == 0x80)
+            continue; // one of its later bytes
+        const size_t length = c >= 0xf0 ? 4 : c >= 0xe0 ? 3 : c >= 0xc0 ? 2 : 1;
+        if (length > back && m_heldCsi.isEmpty()) {
+            m_heldCsi = QByteArray(s + n - back, qsizetype(back));
+            n -= back;
+        }
+        break;
     }
     write(s + from, n - from);
 }
@@ -603,7 +660,7 @@ void TerminalView::placeImage(Image img, int cursorMode)
         feed += "\x1b" "D\x1b[" + num(c0 + 1) + 'G'; // the line below it, at its left edge
     else
         feed += "\x1b[" + num(cur.row + 1) + ';' + num(cur.col + 1) + 'H';
-    feed += penSgr(m_state);
+    feed += penSgr();
     m_afterSequence += feed;
 
     img.marker = any ? marker : 0;

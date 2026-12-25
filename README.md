@@ -400,6 +400,7 @@ src/
   main.cpp           start-up, command line, settings that apply before the window opens
   terminalview.*     the terminal: libvterm, drawing, keyboard and mouse, scrollback, search
   terminalview_images.cpp  pictures on the grid: kitty graphics and sixel commands, placing, drawing
+  terminalview_reflow.cpp  resizing: rewrapping lines on the screen and in the scrollback
   terminalview_programs.cpp  what programs ask for: keyboard protocol, clipboard, colours
   shortcuts.*        every keyboard shortcut, its default keys and the ones you picked
   keyencoder.*       the kitty keyboard protocol's codes

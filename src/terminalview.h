@@ -327,7 +327,27 @@ private:
 
     void startIfReady();
     void updateFontMetrics();
-    void updateGrid();
+    void updateGrid(bool force = false);
+
+    // Resizing and rewrapping (terminalview_reflow.cpp)
+    int m_layoutCols = 80;    // the width everything is wrapped to
+    bool m_resizing = false;  // libvterm's scrollback calls are part of a resize
+    std::vector<SbLine> m_handOver; // rows for libvterm to take, last first
+    std::vector<SbLine> m_normalScreen; // while a full-screen program is up
+    VTermPos m_normalCursor{0, 0};
+    bool m_normalStale = false; // the size changed since
+    bool m_inString = false;  // in the middle of an OSC, DCS or APC
+    bool m_gridWaiting = false;
+    QByteArray penSgr() const;
+    static QByteArray cellSgr(const VTermScreenCellAttrs &attrs, const VTermColor &fg, const VTermColor &bg);
+    static SbLine packLine(const VTermScreenCell *cells, int cols);
+    void unpackLine(const SbLine &line, VTermScreenCell *cells, int cols) const;
+    std::vector<SbLine> screenLines() const;
+    void enteringAltScreen();
+    void leftAltScreen();
+    void resizeScreen(int rows, int cols);
+    void relayout(std::vector<SbLine> &&screen, VTermPos cursor, int rows, int cols);
+    void trimScrollback();
     void applyColors();
     void onReceived(const QByteArray &data);
     void scheduleRepaint();
