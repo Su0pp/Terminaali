@@ -24,12 +24,12 @@ fail() {
 }
 clean() { ! grep -qE 'qrc:/|QQmlApplicationEngine|QQmlComponent|is not installed' "$tmp/log"; }
 
-# Draws a window and saves a picture of it: snapshot <name> <settings: 0 or 1> [arguments…]
+# Draws a window and saves a picture of it: snapshot <name> <page to open, or ""> [arguments…]
 snapshot() {
-    name=$1 settings=$2
+    name=$1 page=$2
     shift 2
     rm -f "$tmp/shot.png"
-    TERMINAALI_SNAPSHOT="$tmp/shot.png" TERMINAALI_SNAPSHOT_DELAY=2500 TERMINAALI_SNAPSHOT_SETTINGS=$settings \
+    TERMINAALI_SNAPSHOT="$tmp/shot.png" TERMINAALI_SNAPSHOT_DELAY=2500 TERMINAALI_SNAPSHOT_PAGE=$page \
         timeout 60 "$bin" "$@" >"$tmp/log" 2>&1
     code=$?
     if [ $code -eq 0 ] && [ -s "$tmp/shot.png" ] && clean; then pass "$name"; else fail "$name (exit code $code)"; fi
@@ -44,12 +44,13 @@ appears() {
 
 timeout 20 "$bin" --version >"$tmp/log" 2>&1 && grep -q '^terminaali [0-9]' "$tmp/log" && pass "--version" || fail "--version"
 
-snapshot "a window" 0
-snapshot "the settings page" 1
-snapshot "the quick terminal" 0 --quick
+snapshot "a window" ""
+snapshot "the settings page" settings
+snapshot "the command history" history
+snapshot "the quick terminal" "" --quick
 
 # What programs get back when they ask the terminal about itself
-snapshot "running a program" 0 -e sh "$here/check_replies.sh" "$tmp/replies"
+snapshot "running a program" "" -e sh "$here/check_replies.sh" "$tmp/replies"
 expect() {
     if grep -qF -- "$2" "$tmp/replies" 2>/dev/null; then
         pass "$1"

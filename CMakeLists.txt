@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(terminaali VERSION 0.12.0 LANGUAGES CXX)
+project(terminaali VERSION 0.13.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -43,6 +43,7 @@ qt_add_qml_module(terminaali
         qml/TabStrip.qml
         qml/Session.qml
         qml/SearchBar.qml
+        qml/HistoryPanel.qml qml/StickyCommand.qml
         qml/ConfirmDialog.qml
         qml/Prefs.qml
         qml/Switch.qml

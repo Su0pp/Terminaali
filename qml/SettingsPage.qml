@@ -320,6 +320,12 @@ Rectangle {
                     Switch { checked: Prefs.shellIntegration; onToggled: Prefs.shellIntegration = !Prefs.shellIntegration }
                 }
                 Row_ {
+                    title: "Keep the command in view"
+                    subtitle: "While you scroll through long output, the command it came from stays at the top of the pane. "
+                              + "Needs shell integration."
+                    Switch { checked: Prefs.stickyCommand; onToggled: Prefs.stickyCommand = !Prefs.stickyCommand }
+                }
+                Row_ {
                     title: "Pictures from programs"
                     subtitle: "Shows images that programs draw with the kitty graphics protocol or sixel: chafa, timg, yazi, "
                               + "fastfetch's logos, kitten icat and others. Each pane keeps at most 128 MB of them."

@@ -31,6 +31,7 @@ Item {
     property bool lifted: false      // being dragged right now
 
     function openSearch() { searchBar.show() }
+    function say(message) { toast.text = message; toastTimer.restart() } // briefly, at the bottom
 
     // Tab title: one you gave it, else what the shell says, else what's running or where
     readonly property string shortDirectory: {
@@ -112,7 +113,7 @@ Item {
         ansiColors: Prefs.ansi
         selectionColor: Theme.selection
         hintColor: Theme.yellow
-        onHintUsed: (message) => { toast.text = message; toastTimer.restart() }
+        onHintUsed: (message) => session.say(message)
         linkColor: Theme.blue
 
         onFinished: session.closeRequested()
@@ -286,6 +287,15 @@ Item {
             onReleased: { if (dragging) session.dragEnded(); dragging = false }
             onCanceled: { if (dragging) session.dragEnded(); dragging = false }
         }
+    }
+
+    StickyCommand {
+        term: term
+        allowed: Prefs.stickyCommand && !searchBar.open
+        anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 8; rightMargin: 8; topMargin: 5 }
+        height: Math.max(24, term.y + term.cellHeight - 5) // exactly over the first line
+        z: 5
+        onSaid: (message) => session.say(message)
     }
 
     SearchBar {

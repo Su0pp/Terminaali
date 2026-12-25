@@ -83,6 +83,9 @@ class TerminalView : public QQuickPaintedItem
     // Shell integration (OSC 133 marks from the shell): commands, their output and exit status
     Q_PROPERTY(bool shellIntegration MEMBER m_integrationEnabled NOTIFY programChanged) // set up fish automatically
     Q_PROPERTY(bool hasShellIntegration READ hasShellIntegration NOTIFY commandsChanged)
+    // The command whose output fills the top of the view while its own line is scrolled out
+    // of sight: { id, text, status, exitCode, seconds }, or empty
+    Q_PROPERTY(QVariantMap stickyCommand READ stickyCommand NOTIFY stickyCommandChanged)
     Q_PROPERTY(QVariantList markers READ markers NOTIFY markersChanged) // prompts on screen: { y, status, index }
 
     // Text from a saved session, shown before the shell starts (set once, at creation)
@@ -149,6 +152,7 @@ public:
     bool hintMode() const { return m_hintMode; }
     int hintCount() const { return int(m_hints.size()); }
     QVariantList markers() const { return m_markers; }
+    QVariantMap stickyCommand() const { return m_sticky; }
     // Where the shell integration scripts are (written at start-up by main)
     static void setShellIntegrationDir(const QString &dir) { s_integrationDir = dir; }
     int searchIndex() const { return m_current >= 0 ? m_current + 1 : 0; }
@@ -182,6 +186,15 @@ public:
     Q_INVOKABLE QString commandOutput(int index) const;
     Q_INVOKABLE bool selectCommandOutput(int index); // also goes to the middle-click clipboard
 
+    // Every command run in this pane, newest first: { id, text, status, exitCode, seconds
+    // (-1 unknown), started (ms since 1970), directory, reachable (still in the scrollback) }
+    Q_INVOKABLE QVariantList commandHistory() const;
+    Q_INVOKABLE bool jumpToCommand(qint64 id);
+    Q_INVOKABLE bool copyOutputOf(qint64 id); // false if there's none, or it's gone
+    // Types a command at the prompt and, with run, presses Enter. Returns why it can't,
+    // or an empty string
+    Q_INVOKABLE QString enterCommand(const QString &text, bool run);
+
     Q_INVOKABLE void search(const QString &text, bool caseSensitive);
     Q_INVOKABLE void searchStep(int direction); // +1 = older (up), -1 = newer (down)
     Q_INVOKABLE void clearSearch();
@@ -213,6 +226,8 @@ signals:
     void hintModeChanged();
     void hintUsed(const QString &message); // "Copied …", "Opening …"
     void markersChanged();
+    void stickyCommandChanged();
+    void historyChanged();
     void commandStarted(const QString &command);
     void commandFinished(const QString &command, int exitCode, qreal seconds);
     void imagesChanged();
@@ -229,6 +244,7 @@ protected:
     void focusOutEvent(QFocusEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
+    void mouseUngrabEvent() override;
     void mouseMoveEvent(QMouseEvent *event) override;
     void hoverMoveEvent(QHoverEvent *event) override;
     void hoverLeaveEvent(QHoverEvent *event) override;
@@ -432,6 +448,7 @@ private:
     // Shell integration
     struct Command
     {
+        qint64 id = 0; // the same as its HistoryEntry's
         qint64 promptLine = -1;
         Pos inputStart{-1, 0};   // where the typed command starts (OSC 133;B)
         qint64 outputStart = -1; // first line of output (OSC 133;C)
@@ -441,6 +458,24 @@ private:
         QString text;
     };
     std::vector<Command> m_commands; // oldest first
+    // Outlives the scrollback: clearing the screen forgets where commands were, not that
+    // they ran
+    struct HistoryEntry
+    {
+        qint64 id = 0;
+        QString text;
+        QString directory;
+        qint64 startedMs = 0;
+        qint64 endedMs = -1;
+        int exitCode = INT_MIN;
+    };
+    std::deque<HistoryEntry> m_history; // oldest first
+    qint64 m_nextCommandId = 1;
+    QVariantMap m_sticky;
+    void updateSticky();
+    int commandIndex(qint64 id) const;
+    void noteCommand(const Command &c, const QString &exact);
+    QByteArray *m_captured = nullptr; // while set, what libvterm sends goes here instead
     QVariantList m_markers;
     QByteArray m_oscBuf;
     QString m_oscCwd; // from OSC 7

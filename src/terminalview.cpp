@@ -504,6 +504,10 @@ void TerminalView::refreshProcessInfo()
 void TerminalView::cbOutput(const char *s, size_t len, void *user)
 {
     auto *self = static_cast<TerminalView *>(user);
+    if (self->m_captured) {
+        self->m_captured->append(s, qsizetype(len));
+        return;
+    }
     if (!self->m_pty)
         return;
     // Primary device attributes: libvterm says "VT100"; add what else we do. 4 is sixel,
@@ -1172,7 +1176,13 @@ void TerminalView::handleOsc(int command, const QByteArray &data)
             if (last.outputStart >= 0 && last.outputEnd.line < 0)
                 last.outputEnd = Pos{line, 0}; // never got its "finished" mark
         }
+        // Same for the history: whatever it was is over
+        if (!m_history.empty() && m_history.back().endedMs < 0) {
+            m_history.back().endedMs = QDateTime::currentMSecsSinceEpoch();
+            emit historyChanged();
+        }
         Command c;
+        c.id = m_nextCommandId++;
         c.promptLine = line;
         m_commands.push_back(c);
         break;
@@ -1184,16 +1194,24 @@ void TerminalView::handleOsc(int command, const QByteArray &data)
     case 'C': { // the command runs; output starts here
         if (m_commands.empty()) {
             Command c;
+            c.id = m_nextCommandId++;
             c.promptLine = line;
             m_commands.push_back(c);
         }
         Command &c = m_commands.back();
+        // The shell may say exactly what it runs; otherwise it's read off the screen
+        QString exact;
+        for (const QByteArray &part : data.split(';'))
+            if (part.startsWith("cmdline_url="))
+                exact = QString::fromUtf8(QByteArray::fromPercentEncoding(part.mid(12)));
         if (c.outputStart >= 0)
             break;
-        if (c.inputStart.line >= 0)
-            c.text = textRange(c.inputStart, Pos{line, cur.col}).simplified();
+        if (exact.isEmpty() && c.inputStart.line >= 0)
+            exact = textRange(c.inputStart, Pos{line, cur.col});
+        c.text = exact.simplified();
         c.outputStart = line;
         c.startedMs = QDateTime::currentMSecsSinceEpoch();
+        noteCommand(c, exact);
         emit commandStarted(c.text);
         break;
     }
@@ -1207,6 +1225,11 @@ void TerminalView::handleOsc(int command, const QByteArray &data)
         bool ok = false;
         const int code = data.mid(2).split(';').value(0).trimmed().toInt(&ok);
         c.exitCode = ok ? code : 0;
+        if (!m_history.empty() && m_history.back().id == c.id) {
+            m_history.back().endedMs = QDateTime::currentMSecsSinceEpoch();
+            m_history.back().exitCode = c.exitCode;
+            emit historyChanged();
+        }
         emit commandFinished(c.text, c.exitCode, (QDateTime::currentMSecsSinceEpoch() - c.startedMs) / 1000.0);
         break;
     }
@@ -1322,6 +1345,13 @@ void TerminalView::jumpToPrompt(int direction)
     scrollTo(qreal(m_sb.size()) - toVirt(m_commands[size_t(target)].promptLine), true);
 }
 
+static QString statusName(bool running, int exitCode)
+{
+    return running ? QStringLiteral("running")
+         : exitCode == INT_MIN ? QStringLiteral("unknown")
+         : exitCode == 0 ? QStringLiteral("ok") : QStringLiteral("failed");
+}
+
 void TerminalView::updateMarkers()
 {
     QVariantList list;
@@ -1337,9 +1367,7 @@ void TerminalView::updateMarkers()
         QVariantMap m;
         m.insert(QStringLiteral("y"), y);
         m.insert(QStringLiteral("index"), i);
-        m.insert(QStringLiteral("status"), running ? QStringLiteral("running")
-                                          : c.exitCode == INT_MIN ? QStringLiteral("unknown")
-                                          : c.exitCode == 0 ? QStringLiteral("ok") : QStringLiteral("failed"));
+        m.insert(QStringLiteral("status"), statusName(running, c.exitCode));
         m.insert(QStringLiteral("exitCode"), c.exitCode == INT_MIN ? 0 : c.exitCode);
         list << m;
     }
@@ -1347,6 +1375,131 @@ void TerminalView::updateMarkers()
         m_markers = list;
         emit markersChanged();
     }
+    updateSticky();
+}
+
+// ---------------------------------------------------------------- command history
+
+void TerminalView::updateSticky()
+{
+    QVariantMap sticky;
+    const qreal top = topVirtual();
+    if (m_scrollPos > 0.5 && !m_altScreen) {
+        for (int i = int(m_commands.size()) - 1; i >= 0; --i) {
+            const Command &c = m_commands[size_t(i)];
+            if (toVirt(c.promptLine) > top)
+                continue;
+            // The last line of the command itself (prompts and commands can take several)
+            const qint64 typed = qMax(c.promptLine, c.outputStart - 1);
+            if (c.outputStart < 0 || c.text.isEmpty() || toVirt(typed) + 0.5 > top
+                || (c.outputEnd.line >= 0 && toVirt(c.outputEnd.line) - 1 < top))
+                break;
+            const bool running = c.outputEnd.line < 0 && i == int(m_commands.size()) - 1;
+            sticky.insert(QStringLiteral("id"), c.id);
+            sticky.insert(QStringLiteral("text"), c.text);
+            sticky.insert(QStringLiteral("status"), statusName(running, c.exitCode));
+            sticky.insert(QStringLiteral("exitCode"), c.exitCode == INT_MIN ? 0 : c.exitCode);
+            break;
+        }
+    }
+    if (sticky != m_sticky) {
+        m_sticky = sticky;
+        emit stickyCommandChanged();
+    }
+}
+
+int TerminalView::commandIndex(qint64 id) const
+{
+    for (int i = int(m_commands.size()) - 1; i >= 0; --i)
+        if (m_commands[size_t(i)].id == id)
+            return i;
+    return -1;
+}
+
+void TerminalView::noteCommand(const Command &c, const QString &exact)
+{
+    // A space in front keeps a command out of the shell's history, and out of this one
+    if (c.text.isEmpty() || exact.startsWith(QLatin1Char(' ')))
+        return;
+    HistoryEntry h;
+    h.id = c.id;
+    h.text = exact.trimmed();
+    h.directory = liveDirectory();
+    h.startedMs = c.startedMs;
+    m_history.push_back(h);
+    while (m_history.size() > 500)
+        m_history.pop_front();
+    emit historyChanged();
+}
+
+QVariantList TerminalView::commandHistory() const
+{
+    QVariantList list;
+    for (auto it = m_history.rbegin(); it != m_history.rend(); ++it) {
+        const int index = commandIndex(it->id);
+        QVariantMap m;
+        m.insert(QStringLiteral("id"), it->id);
+        m.insert(QStringLiteral("text"), it->text);
+        m.insert(QStringLiteral("directory"), it->directory);
+        m.insert(QStringLiteral("started"), double(it->startedMs));
+        m.insert(QStringLiteral("seconds"), it->endedMs < 0 ? -1.0 : double(it->endedMs - it->startedMs) / 1000.0);
+        m.insert(QStringLiteral("status"), statusName(it->endedMs < 0, it->exitCode));
+        m.insert(QStringLiteral("exitCode"), it->exitCode == INT_MIN ? 0 : it->exitCode);
+        m.insert(QStringLiteral("reachable"), index >= 0);
+        list << m;
+    }
+    return list;
+}
+
+bool TerminalView::jumpToCommand(qint64 id)
+{
+    const int index = commandIndex(id);
+    if (index < 0)
+        return false;
+    scrollTo(qreal(m_sb.size()) - toVirt(m_commands[size_t(index)].promptLine), true);
+    return true;
+}
+
+bool TerminalView::copyOutputOf(qint64 id)
+{
+    const QString text = commandOutput(commandIndex(id));
+    if (text.isEmpty())
+        return false;
+    copyText(text);
+    return true;
+}
+
+QString TerminalView::enterCommand(const QString &text, bool run)
+{
+    if (!m_pty || m_altScreen || liveBusy())
+        return QStringLiteral("Something is running in this pane");
+    if (!m_commands.empty()) {
+        const Command &c = m_commands.back();
+        if (c.outputStart >= 0)
+            return QStringLiteral("Something is running in this pane");
+        if (c.inputStart.line >= 0 && cursorPos() != c.inputStart)
+            return QStringLiteral("There's already something typed at the prompt");
+    }
+    QString clean;
+    for (const QChar ch : text)
+        if (ch == QLatin1Char('\n') || ch == QLatin1Char('\t') || ch >= QLatin1Char(' '))
+            clean += ch == QLatin1Char('\n') ? QLatin1Char('\r') : ch;
+    // Pasted in brackets a line break is only text; without them it runs what's before it
+    QByteArray start, end;
+    m_captured = &start;
+    vterm_keyboard_start_paste(m_vt);
+    m_captured = &end;
+    vterm_keyboard_end_paste(m_vt);
+    m_captured = nullptr;
+    if (start.isEmpty() && !run && clean.contains(QLatin1Char('\r')))
+        return QStringLiteral("This shell can't take several lines without running them");
+    snapToBottom();
+    clearSelection();
+    QByteArray bytes = start + clean.toUtf8() + end;
+    if (run)
+        bytes += '\r';
+    m_pty->write(bytes.constData(), size_t(bytes.size()));
+    return QString();
 }
 
 // ---------------------------------------------------------------- search
@@ -1999,9 +2152,8 @@ void TerminalView::mousePressEvent(QMouseEvent *e)
         return;
     }
 
-    m_selecting = true;
     if (m_clickCount == 1) {
-        clearSelection();
+        clearSelection(); // also ends any drag, so the new one starts below
         m_selMode = SelChars;
         m_anchorStart = m_anchorEnd = posAt(p, true);
         m_selStart = m_selEnd = m_anchorStart;
@@ -2018,6 +2170,7 @@ void TerminalView::mousePressEvent(QMouseEvent *e)
         m_anchorEnd = Pos{at.line, m_cols};
         updateSelection(at);
     }
+    m_selecting = true;
     e->accept();
 }
 
@@ -2061,6 +2214,15 @@ void TerminalView::mouseReleaseEvent(QMouseEvent *e)
     e->accept();
 }
 
+// Something else took the mouse in the middle of a drag: there won't be a release
+void TerminalView::mouseUngrabEvent()
+{
+    m_autoScroll.stop();
+    m_selecting = false;
+    m_paneDragPress = m_paneDragging = false;
+    QQuickPaintedItem::mouseUngrabEvent();
+}
+
 void TerminalView::mouseMoveEvent(QMouseEvent *e)
 {
     const QPointF p = e->position();
@@ -2082,6 +2244,8 @@ void TerminalView::mouseMoveEvent(QMouseEvent *e)
         return;
     }
     if (m_selecting) {
+        if (QLineF(p, m_pressPos).length() >= 6)
+            m_lastClickTime = 0; // a drag, so a press right after it isn't a double click
         const QPointF clamped(p.x(), qBound<qreal>(0, p.y(), height() - 1));
         updateSelection(posAt(clamped, m_selMode == SelChars));
         if (p.y() < 0 || p.y() > height())

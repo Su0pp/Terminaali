@@ -30,6 +30,7 @@ Popup {
     signal splitRequested(string dir)
     signal closePaneRequested
     signal searchRequested
+    signal historyRequested
     signal moveToNewTabRequested
     signal settingsRequested
     property int paneUid: -1
@@ -62,6 +63,7 @@ Popup {
             onTriggered: { menu.terminal.copyText(menu.terminal.commandText(menu.commandIndex)); menu.close() }
         }
         MenuEntry { label: "Search"; shortcut: "Ctrl+Shift+F"; onTriggered: { menu.close(); menu.searchRequested() } }
+        MenuEntry { label: "Command history"; shortcut: "Ctrl+Shift+L"; onTriggered: { menu.close(); menu.historyRequested() } }
         MenuEntry { label: "Pick with hints"; shortcut: "Ctrl+Shift+H"; onTriggered: { menu.close(); menu.terminal.forceActiveFocus(); menu.terminal.startHints() } }
         Item { width: parent.width; height: 9; Rectangle { anchors.centerIn: parent; width: parent.width - 16; height: 1; color: Theme.surfaceHigh } }
         MenuEntry {

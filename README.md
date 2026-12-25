@@ -59,6 +59,9 @@ selection, and Powerline and block characters that line up exactly.
 - A mark beside each command, green when it succeeded and red when it failed
 - Jump between prompts, and select or copy a command's output in one go
 - Notifications say whether a long command succeeded, with its exit status
+- A command history panel: every command run in the pane, with its exit status, duration
+  and folder, to jump to, run again, edit or copy the output of
+- While you scroll through long output, the command it came from stays at the top
 - Automatic for fish; one line in `~/.bashrc` or `~/.zshrc` for bash and zsh
 
 **Tabs and split panes**
@@ -190,6 +193,7 @@ turned off in the settings.
 | Ctrl+= / Ctrl+- / Ctrl+0 | Bigger / smaller / normal text (or Ctrl+wheel) |
 | Shift+PageUp / Shift+PageDown | Scroll back / forward a page |
 | Ctrl+Shift+Up / Down | Jump to the previous / next prompt (with shell integration; otherwise scroll a line) |
+| Ctrl+Shift+L | Command history: Enter jumps to the command, Shift+Enter puts it at the prompt, Ctrl+Enter runs it again (with shell integration) |
 | Ctrl+Shift+G | Select the last command's output (with shell integration) |
 | Ctrl+Shift+Home / End | Scroll to the top or bottom |
 | Ctrl+, | Settings |
@@ -255,7 +259,7 @@ are saved in `~/.config/terminaali/terminaali.conf`.
 
 Shell integration lets your shell tell Terminaali where each prompt, command and output
 starts, and how each command ended. This gives you the marks beside commands, prompt
-jumping, output selection and exit status in notifications. It uses the standard OSC 133
+jumping, output selection, the command history panel and exit status in notifications. It uses the standard OSC 133
 and OSC 7 sequences, so a prompt or shell that already sends them works too.
 
 - **fish:** automatic. Terminaali adds its script folder to `XDG_DATA_DIRS` for the shells
@@ -271,6 +275,10 @@ and OSC 7 sequences, so a prompt or shell that already sends them works too.
 
 The scripts are written to `~/.local/share/terminaali/shell-integration` when Terminaali
 starts, and only act inside Terminaali. The setting turns off the automatic setup for fish.
+
+The command history belongs to its pane and is kept in memory only, up to 500 commands.
+Clearing the screen doesn't empty it, closing the pane does. A command with a space in front
+is left out, like in most shells' own history.
 
 ### Quick terminal
 

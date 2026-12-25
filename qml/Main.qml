@@ -814,6 +814,31 @@ Window {
     }
     onScreenChanged: claimScreen()
 
+    // Command history, on the right; also only there while it's open
+    Loader {
+        id: historyLoader
+        anchors { top: parent.top; right: parent.right; bottom: parent.bottom; topMargin: Math.max(8, header.height) + 8; rightMargin: 16; bottomMargin: 16 }
+        width: Math.min(400, parent.width - 32)
+        z: 40
+        active: false
+        sourceComponent: Component {
+            HistoryPanel {
+                session: window.focusedSession
+                onClosed: {
+                    if (window.focusedSession) window.focusedSession.term.forceActiveFocus()
+                    unloadHistory.restart()
+                }
+            }
+        }
+    }
+    Timer { id: unloadHistory; interval: 600; onTriggered: if (historyLoader.item && !historyLoader.item.open) historyLoader.active = false }
+    function toggleHistory() {
+        if (historyLoader.item && historyLoader.item.open) { historyLoader.item.hide(); return }
+        unloadHistory.stop()
+        historyLoader.active = true
+        historyLoader.item.show()
+    }
+
     // The settings page only exists while it's open, so it costs nothing the rest of the time
     Loader {
         id: settingsLoader
@@ -847,7 +872,8 @@ Window {
         }
         function hide() { if (settingsLoader.item) settingsLoader.item.hide() }
     }
-    function showSettings() { settingsPage.show() } // for main.cpp's test snapshots
+    // For main.cpp's test snapshots
+    function showPage(name: string) { if (name === "settings") settingsPage.show(); else if (name === "history") toggleHistory() }
     Shortcut { sequence: "Ctrl+,"; onActivated: settingsPage.open ? settingsPage.hide() : settingsPage.show() }
 
     // ---------------------------------------------------------------- popups
@@ -861,6 +887,7 @@ Window {
         onMoveToNewTabRequested: window.paneToNewTab(paneUid)
         onSettingsRequested: settingsPage.show()
         onSearchRequested: { window.focusPane(paneUid); if (window.focusedSession) window.focusedSession.openSearch() }
+        onHistoryRequested: { window.focusPane(paneUid); if (!(historyLoader.item && historyLoader.item.open)) window.toggleHistory() }
         onClosed: if (window.focusedSession && !confirm.opened) window.focusedSession.term.forceActiveFocus()
     }
 
@@ -887,6 +914,7 @@ Window {
     Shortcut { sequence: "Ctrl+Shift+O"; onActivated: window.split("v") }
     Shortcut { sequence: "Ctrl+Shift+Z"; onActivated: window.toggleZoom() }
     Shortcut { sequence: "Ctrl+Shift+F"; onActivated: if (window.focusedSession) window.focusedSession.openSearch() }
+    Shortcut { sequence: "Ctrl+Shift+L"; onActivated: window.toggleHistory() }
     Shortcut { sequence: "Ctrl+Alt+Shift+Left"; onActivated: window.swapToward(-1, 0) }
     Shortcut { sequence: "Ctrl+Alt+Shift+Right"; onActivated: window.swapToward(1, 0) }
     Shortcut { sequence: "Ctrl+Alt+Shift+Up"; onActivated: window.swapToward(0, -1) }

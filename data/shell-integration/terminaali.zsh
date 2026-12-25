@@ -15,7 +15,13 @@ if [[ -o interactive && "$TERM_PROGRAM" == Terminaali && -z "$__terminaali_loade
         [[ "$PS1" == *$'\e]133;B\a'* ]] || PS1="${PS1}%{"$'\e]133;B\a'"%}"
         return $exit_status
     }
-    __terminaali_preexec() { print -n "\e]133;C\a" }
+    # With the exact text of the command, for the history panel
+    __terminaali_preexec() {
+        emulate -L zsh
+        setopt extended_glob no_multibyte
+        local text="${1//(#m)[^a-zA-Z0-9\/_.-]/%${(l:2::0:)$(([##16]#MATCH))}}"
+        print -rn -- $'\e]133;C;cmdline_url='"$text"$'\a'
+    }
 
     # First in line, so it sees the command's exit status before other hooks change it
     precmd_functions=(__terminaali_precmd $precmd_functions)

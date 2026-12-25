@@ -26,7 +26,8 @@ function __terminaali_prompt_start --on-event fish_prompt
 end
 
 function __terminaali_preexec --on-event fish_preexec
-    printf '\e]133;C\a'
+    # With the exact text of the command, for the history panel
+    printf '\e]133;C;cmdline_url=%s\a' (string join \n -- $argv[1] | string escape --style=url | string join %0A)
 end
 
 function __terminaali_postexec --on-event fish_postexec

@@ -239,14 +239,14 @@ int main(int argc, char *argv[])
 #endif
 
     // For testing: TERMINAALI_SNAPSHOT=file.png saves a picture of the first window and quits.
-    // With TERMINAALI_SNAPSHOT_SETTINGS=1 it opens the settings page first.
+    // With TERMINAALI_SNAPSHOT_PAGE=settings (or history) it opens that first.
     const QString snapshot = qEnvironmentVariable("TERMINAALI_SNAPSHOT");
     if (!snapshot.isEmpty()) {
         const int delay = qEnvironmentVariableIntValue("TERMINAALI_SNAPSHOT_DELAY");
-        if (qEnvironmentVariableIntValue("TERMINAALI_SNAPSHOT_SETTINGS"))
+        if (qEnvironmentVariableIsSet("TERMINAALI_SNAPSHOT_PAGE"))
             QTimer::singleShot(500, &app, [] {
                 for (QWindow *w : QGuiApplication::topLevelWindows())
-                    if (w->isVisible() && QMetaObject::invokeMethod(w, "showSettings"))
+                    if (w->isVisible() && QMetaObject::invokeMethod(w, "showPage", Q_ARG(QString, qEnvironmentVariable("TERMINAALI_SNAPSHOT_PAGE"))))
                         break;
             });
         QTimer::singleShot(delay > 0 ? delay : 2500, &app, [snapshot] {
