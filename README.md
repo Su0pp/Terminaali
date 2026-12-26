@@ -47,6 +47,7 @@ selection, and Powerline and block characters that line up exactly.
 **Scrollback, selection and search**
 - Scrollback of 1 000 to 100 000 lines, with smooth wheel and touchpad scrolling
 - Lines rewrap when the window is resized
+- Save a command's output, or everything in a pane, to a text file
 - Select by dragging, double-click for words, triple-click for lines; wrapped lines copy as one line
 - Middle-click pastes the selection, here and in other apps
 - Search the scrollback, also with regular expressions and across wrapped lines, with the
@@ -71,7 +72,8 @@ selection, and Powerline and block characters that line up exactly.
 
 **Tabs and split panes**
 - Tabs you can drag to reorder, rename, and scroll through when there are many
-- Tabs show what's going on: a program running, new output, a bell, or a long command that finished
+- Tabs show what's going on: a program running, new output, a bell, or a long command that finished,
+  and how far along it is when a program reports that (OSC 9;4)
 - Split panes right or down, nest them, resize them by dragging, and zoom one to fill the tab
 - Move panes by dragging (onto another pane, onto a tab, or into a new tab), or swap them from the keyboard
 - New tabs and panes open in the current folder
@@ -111,7 +113,8 @@ selection, and Powerline and block characters that line up exactly.
 - CMake 3.21 or newer, pkg-config, and a C++17 compiler
 - Optional:
   - Qt SVG, for the window icon
-  - Qt D-Bus, for desktop notifications
+  - Qt D-Bus, for desktop notifications and the system's file picker (which also needs
+    xdg-desktop-portal)
   - [layer-shell-qt](https://invent.kde.org/plasma/layer-shell-qt) 6, for the quick terminal
     as a proper drop-down panel on Wayland (without it, it's an ordinary always-on-top window)
   - [JetBrains Mono](https://www.jetbrains.com/lp/mono/) or JetBrainsMono Nerd Font, the default font; any monospace font works
@@ -314,6 +317,14 @@ yourself, go to **Settings → Shell, tabs and windows → Editor for errors**. 
 enough for those and for Neovim, Vim, Helix, micro and nano, which open in a new window. For
 any other editor, write the command with `{file}`, `{line}` and `{column}` in it.
 
+### Saving output
+
+**Save output** in the command history panel (Ctrl+Shift+L), and **Save this command's
+output** in the right-click menu, write what a command printed to a text file. The command
+palette can also save the last command's output, or everything in the pane. Your system's
+file picker asks where; without one, Terminaali asks itself. Single commands need shell
+integration.
+
 ### Pasting
 
 When text with a line break would run as soon as it's pasted, Terminaali shows it and asks
@@ -462,6 +473,8 @@ src/
   colorscheme.*      colours from the wallpaper
   config.*           settings file, font list
   notifier.*         desktop notifications over D-Bus
+  filepicker.*       the system's "Save as" window, through the desktop portal
+  packedline.*       how lines are kept in the scrollback
 qml/
   App.qml            opens windows
   Main.qml           one window: tabs and panes, shortcuts

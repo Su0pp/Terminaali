@@ -9,6 +9,8 @@
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QElapsedTimer>
+#include <QTextLayout>
+#include <QtMath>
 #include <QFile>
 #include <QFileInfo>
 #include <QDir>
@@ -62,7 +64,7 @@ bool isWordChar(uint32_t ch)
 
 struct Cell
 {
-    QColor fg, bg;
+    QRgb fg = 0, bg = 0;
     bool hasBg = false; // false = the surface behind shows through
     int font = 0;
     int width = 1;
@@ -147,7 +149,7 @@ TerminalView::TerminalView(QQuickItem *parent)
             m_blinkTimer.stop();
         }
         m_blinkTimer.setProperty("count", m_blinkTimer.property("count").toInt() + 1);
-        requestPaint();
+        requestPaintChanged();
     });
 
     m_syncTimeout.setSingleShot(true);
@@ -156,13 +158,13 @@ TerminalView::TerminalView(QQuickItem *parent)
     connect(&m_syncTimeout, &QTimer::timeout, this, [this] {
         m_syncHold = false;
         m_paintPending = false;
-        update();
+        requestPaintChanged();
     });
     // A few milliseconds is enough to catch a frame that arrives in several reads,
     // and too short to notice when typing.
     m_repaintDelay.setSingleShot(true);
     m_repaintDelay.setInterval(4);
-    connect(&m_repaintDelay, &QTimer::timeout, this, &TerminalView::requestPaint);
+    connect(&m_repaintDelay, &QTimer::timeout, this, &TerminalView::requestPaintChanged);
 
     m_scrollTimer.setInterval(16);
     connect(&m_scrollTimer, &QTimer::timeout, this, &TerminalView::stepScroll);
@@ -178,13 +180,19 @@ TerminalView::TerminalView(QQuickItem *parent)
     });
 
     // Which program is in front and which folder the shell is in, for tab titles
-    m_infoTimer.setInterval(700);
-    connect(&m_infoTimer, &QTimer::timeout, this, &TerminalView::refreshProcessInfo);
+    m_infoTimer.setSingleShot(true);
+    connect(&m_infoTimer, &QTimer::timeout, this, [this] {
+        refreshProcessInfo();
+        m_infoAgain = !m_infoAgain;
+        if (m_infoAgain) // once more, in case it was still getting going
+            m_infoTimer.start(2500);
+    });
 
     m_pty = new Pty(this);
     connect(m_pty, &Pty::received, this, &TerminalView::onReceived);
     connect(m_pty, &Pty::finished, this, [this](int code) {
         m_infoTimer.stop();
+        setProgress(0, 0);
         emit runningChanged();
         emit finished(code);
     });
@@ -237,7 +245,7 @@ void TerminalView::startIfReady()
     m_pty->resize(m_cols, m_rows, qRound(m_cols * m_cellW * deviceRatio()), qRound(m_rows * m_cellH * deviceRatio()));
     emit runningChanged();
     refreshProcessInfo();
-    m_infoTimer.start();
+    m_infoTimer.start(700);
     if (!m_startCommand.isEmpty()) // without shell integration there's no telling when it's ready
         QTimer::singleShot(1500, this, [this] {
             if (!hasShellIntegration())
@@ -267,6 +275,7 @@ void TerminalView::geometryChange(const QRectF &newGeometry, const QRectF &oldGe
 
 void TerminalView::updateFontMetrics()
 {
+    m_shaped.clear();
     for (int i = 0; i < 4; ++i) {
         QFont f;
         f.setFamilies(m_fontFamilies);
@@ -332,6 +341,7 @@ void TerminalView::updateGrid(bool force)
 
 void TerminalView::applyColors()
 {
+    ++m_paletteChanges;
     for (int i = 0; i < 16 && i < m_ansi.size(); ++i) {
         const VTermColor c = rgb(currentColor(i));
         vterm_state_set_palette_color(m_state, i, &c);
@@ -483,11 +493,15 @@ void TerminalView::handleSync(QByteArray &data)
 void TerminalView::onReceived(const QByteArray &data)
 {
     QByteArray bytes = data;
+    m_receiving = true;
     handleSync(bytes);
     feedInput(bytes.constData(), size_t(bytes.size()));
     if (m_gridWaiting && !m_inString)
         updateGrid();
     vterm_screen_flush_damage(m_screen);
+    m_receiving = false;
+    if (std::exchange(m_scrolled, false))
+        emit scrollChanged();
     if (!m_images.empty() && m_screenTouched)
         checkImages();
     if (!m_syncHold && !m_repaintDelay.isActive())
@@ -495,6 +509,11 @@ void TerminalView::onReceived(const QByteArray &data)
     m_paintPending = false;
     if (!m_commands.empty())
         updateMarkers();
+    // What's running, and where, only changes along with some output
+    if (m_infoAgain || !m_infoTimer.isActive()) {
+        m_infoAgain = false;
+        m_infoTimer.start(700);
+    }
     emit activity();
 }
 
@@ -530,6 +549,8 @@ void TerminalView::refreshProcessInfo()
     if (name != m_fgProcess || dir != m_cwd || busy != m_busy) {
         m_fgProcess = name;
         m_cwd = dir;
+        if (m_busy && !busy) // back at the shell
+            setProgress(0, 0);
         m_busy = busy;
         emit processInfoChanged();
     }
@@ -653,9 +674,9 @@ int TerminalView::cbBell(void *user)
 void TerminalView::scheduleRepaint()
 {
     // While output is still arriving in pieces, wait: the repaint timer catches up.
-    if (m_repaintDelay.isActive())
+    if (m_repaintDelay.isActive() || m_receiving)
         return;
-    requestPaint();
+    requestPaintChanged();
 }
 
 void TerminalView::requestPaint()
@@ -664,9 +685,108 @@ void TerminalView::requestPaint()
     // last complete picture stays up until the frame ends.
     if (m_syncHold) {
         m_paintPending = true;
+        m_rowPrints.clear(); // and then all of it
         return;
     }
-    update();
+    m_rowPrints.clear();
+    // (Spelled out, as an empty rectangle would be forgotten if a smaller one came after it)
+    update(QRect(0, 0, qCeil(width()), qCeil(height())));
+}
+
+// A number for each row on screen that changes when anything in it would be painted
+// differently, and one for what they have in common
+void TerminalView::takeRowPrints(std::vector<quint64> &rows, quint64 &all) const
+{
+    auto mix = [](quint64 &h, quint64 v) {
+        h = (h ^ v) * 0x9e3779b97f4a7c15ull;
+        h ^= h >> 32;
+    };
+    auto color = [](const VTermColor &c) { // as it's written; the palette is counted below
+        quint32 v;
+        static_assert(sizeof v == sizeof c);
+        std::memcpy(&v, &c, sizeof v);
+        return quint64(v);
+    };
+    const bool focused = hasActiveFocus();
+    const qreal top = topVirtual();
+    all = 1;
+    for (const int which : {256, 257, 258})
+        mix(all, currentColor(which).rgba());
+    mix(all, quint64(qRound64(top * 1000)) - quint64(m_sb.size()) * 1000); // how far it's scrolled back
+    if (m_scrollPos > 0)
+        mix(all, quint64(toAbs(int(std::floor(top)))));
+    mix(all, m_paletteChanges);
+    mix(all, (m_reverseScreen ? 1 : 0) | (focused ? 2 : 0));
+    mix(all, quint64(m_cols) << 32 | quint64(m_rows));
+
+    const bool cursor = m_cursorVisible && !m_selecting && (m_blinkOn || !focused || !m_cursorBlinkEnabled);
+    const int first = int(std::floor(top));
+    rows.assign(size_t(m_rows) + 1, 0);
+    VTermScreenCell c;
+    for (int i = 0; i <= m_rows; ++i) {
+        const int virt = first + i;
+        if (virt < 0 || virt >= totalLines())
+            continue;
+        quint64 h = 2;
+        for (int col = 0; col < m_cols; ++col) {
+            readCell(virt, col, c);
+            quint32 attrs = 0;
+            std::memcpy(&attrs, &c.attrs, qMin(sizeof attrs, sizeof c.attrs));
+            mix(h, quint64(c.chars[0]) << 32 | attrs);
+            mix(h, color(c.fg) << 32 | color(c.bg));
+            for (int k = 1; k < VTERM_MAX_CHARS_PER_CELL && c.chars[k - 1] && c.chars[k]; ++k)
+                mix(h, c.chars[k]);
+        }
+        if (cursor && virt - int(m_sb.size()) == m_cursor.row)
+            mix(h, quint64(m_cursor.col) << 8 | quint64(m_cursorShape));
+        rows[size_t(i)] = h;
+    }
+}
+
+void TerminalView::requestPaintChanged()
+{
+    // These are placed by line rather than by what's in the row, so all of it is painted
+    if (m_syncHold || m_selActive || m_selecting || m_hintMode || !m_matches.empty()
+        || !m_images.empty() || !m_virtual.empty() || !m_link.url.isEmpty() || m_scrollTimer.isActive()) {
+        requestPaint();
+        return;
+    }
+    std::vector<quint64> rows;
+    quint64 all;
+    takeRowPrints(rows, all);
+    if (all != m_viewPrint || rows.size() != m_rowPrints.size()) {
+        requestPaint();
+    } else {
+        int from = -1, to = -1;
+        for (int i = 0; i < int(rows.size()); ++i)
+            if (rows[size_t(i)] != m_rowPrints[size_t(i)]) {
+                from = from < 0 ? i : from;
+                to = i;
+            }
+        if (from >= 0) {
+            // A row more on each side, as some characters reach out of their row
+            const qreal top = topVirtual(), offset = -(top - std::floor(top)) * m_cellH;
+            const int y0 = qMax(0, qFloor(offset + (from - 1) * m_cellH));
+            const int y1 = qMin(qCeil(height()), qCeil(offset + (to + 2) * m_cellH));
+            update(QRect(0, y0, qCeil(width()), y1 - y0));
+        }
+    }
+    m_rowPrints = std::move(rows);
+    m_viewPrint = all;
+}
+
+QSGNode *TerminalView::updatePaintNode(QSGNode *old, UpdatePaintNodeData *data)
+{
+    if (!old) // a new picture (the window was hidden, say): there's nothing in it yet
+        update(QRect(0, 0, qCeil(width()), qCeil(height())));
+    return QQuickPaintedItem::updatePaintNode(old, data);
+}
+
+void TerminalView::itemChange(ItemChange change, const ItemChangeData &value)
+{
+    QQuickPaintedItem::itemChange(change, value);
+    if (change == ItemDevicePixelRatioHasChanged || change == ItemVisibleHasChanged)
+        requestPaint();
 }
 
 void TerminalView::restartBlink()
@@ -695,8 +815,8 @@ void TerminalView::readCell(int virt, int col, VTermScreenCell &out) const
             out.bg = left.bg;
             out.attrs = left.attrs;
         }
-    } else if (virt >= 0 && col < int(m_sb[size_t(virt)].cells.size())) {
-        const SbCell &c = m_sb[size_t(virt)].cells[size_t(col)];
+    } else if (virt >= 0 && col < m_sb[size_t(virt)].size()) {
+        const SbCell c = m_sb[size_t(virt)].at(col);
         out.chars[0] = c.ch;
         out.chars[1] = c.combining;
         out.width = c.width;
@@ -1109,7 +1229,7 @@ int TerminalView::cbOsc(int command, VTermStringFragment frag, void *user)
 {
     const bool color = command == 4 || (command >= 10 && command <= 19) || command == 104
                        || (command >= 110 && command <= 119);
-    if (command != 133 && command != 7 && command != 8 && !color)
+    if (command != 133 && command != 7 && command != 8 && command != 9 && !color)
         return 0; // not ours
     auto *self = static_cast<TerminalView *>(user);
     if (frag.initial)
@@ -1120,6 +1240,19 @@ int TerminalView::cbOsc(int command, VTermStringFragment frag, void *user)
     else if (frag.final)
         self->handleOsc(command, self->m_oscBuf);
     return 1;
+}
+
+void TerminalView::setProgress(int state, int value)
+{
+    if (state < 0 || state > 4)
+        return;
+    // Failed and paused may leave the number out: it stays where it was
+    value = state == 0 || state == 3 ? 0 : value < 0 ? (state == 1 ? 0 : m_progressValue) : qMin(value, 100);
+    if (state == m_progressState && value == m_progressValue)
+        return;
+    m_progressState = state;
+    m_progressValue = value;
+    emit progressChanged();
 }
 
 void TerminalView::forgetCommandsFrom(qint64 line)
@@ -1156,6 +1289,13 @@ void TerminalView::handleOsc(int command, const QByteArray &data)
         m_hyperlinkUrl = uri;
         return;
     }
+    if (command == 9) {
+        // OSC 9 ; 4 ; state ; percent — ConEmu's progress reports, which others took over
+        const QList<QByteArray> parts = data.split(';');
+        if (parts.value(0) == "4")
+            setProgress(parts.value(1).toInt(), parts.size() > 2 && !parts.at(2).isEmpty() ? parts.at(2).toInt() : -1);
+        return;
+    }
     if (command == 7) {
         // file://host/path: only trust it for this computer (not over ssh)
         const QUrl url(QString::fromUtf8(data));
@@ -1178,6 +1318,7 @@ void TerminalView::handleOsc(int command, const QByteArray &data)
 
     switch (data.at(0)) {
     case 'A': { // a prompt starts
+        setProgress(0, 0); // whatever it was, it's over
         if (!m_commands.empty() && m_commands.back().promptLine == line)
             break; // the same mark twice (e.g. fish marks prompts itself too)
         forgetCommandsFrom(line);
@@ -1285,6 +1426,16 @@ bool TerminalView::outputRange(int index, Pos &start, Pos &end) const
 QString TerminalView::commandText(int index) const
 {
     return index >= 0 && index < int(m_commands.size()) ? m_commands[size_t(index)].text : QString();
+}
+
+QString TerminalView::outputOf(int id) const { return commandOutput(commandIndex(id)); }
+
+QString TerminalView::allText() const
+{
+    QString t = textRange(Pos{toAbs(0), 0}, Pos{toAbs(totalLines() - 1), m_cols});
+    while (t.endsWith(QLatin1Char('\n')))
+        t.chop(1);
+    return t;
 }
 
 QString TerminalView::runningCommand()
@@ -2550,13 +2701,46 @@ bool TerminalView::drawBlockElement(QPainter *p, uint32_t ch, const QRectF &r, c
     return false;
 }
 
+// Laying text out (finding the font, joining letters) is most of the work of drawing it, and
+// the same words come by again and again, so what comes out of that is kept.
+void TerminalView::drawRun(QPainter *p, const QPointF &baseline, const QString &text, int font)
+{
+    const QString key = QChar(char16_t(font)) + text;
+    QList<QGlyphRun> *runs = m_shaped.object(key);
+    if (!runs) {
+        QTextLayout layout(text, QFont(m_fonts[font], p->device()));
+        QTextOption option;
+        option.setWrapMode(QTextOption::NoWrap);
+        option.setTextDirection(Qt::LeftToRight);
+        layout.setTextOption(option);
+        layout.beginLayout();
+        layout.createLine();
+        layout.endLayout();
+        runs = new QList<QGlyphRun>(layout.glyphRuns());
+        // Their positions count from the top of the line; from the baseline is handier here
+        const QPointF down(0, layout.lineAt(0).ascent());
+        for (QGlyphRun &run : *runs) {
+            QList<QPointF> at = run.positions();
+            for (QPointF &point : at)
+                point -= down;
+            run.setPositions(at);
+        }
+        m_shaped.insert(key, runs);
+    }
+    for (const QGlyphRun &run : *runs)
+        p->drawGlyphRun(baseline, run);
+}
+
 void TerminalView::paint(QPainter *p)
 {
     // The theme's colours, or what a program set over them
-    const QColor fgDefault = currentColor(256), bgDefault = currentColor(257), cursorColor = currentColor(258);
+    const QRgb fgDefault = currentColor(256).rgb(), bgDefault = currentColor(257).rgb();
+    const QColor cursorColor = currentColor(258);
     p->setRenderHint(QPainter::Antialiasing, false);
     p->setRenderHint(QPainter::TextAntialiasing, true);
-    p->setClipRect(QRectF(0, 0, width(), height()));
+    // Only some rows may be needed (requestPaintChanged)
+    const QRectF wanted = p->hasClipping() ? p->clipBoundingRect() : QRectF(0, 0, width(), height());
+    p->setClipRect(QRectF(0, 0, width(), height()), p->hasClipping() ? Qt::IntersectClip : Qt::ReplaceClip);
 
     const bool focused = hasActiveFocus();
     const bool showCursor = m_cursorVisible && m_cursor.row >= 0 && m_cursor.row < m_rows
@@ -2579,8 +2763,10 @@ void TerminalView::paint(QPainter *p)
         if (virt < 0 || virt >= totalLines())
             continue;
         const qreal y = yOffset + i * m_cellH;
-        if (y >= height())
+        if (y >= height() || y > wanted.bottom() + m_cellH)
             break;
+        if (y + 2 * m_cellH < wanted.top())
+            continue;
         const int row = virt - sbSize; // screen row, negative in the scrollback
         const qint64 abs = toAbs(virt);
 
@@ -2596,8 +2782,8 @@ void TerminalView::paint(QPainter *p)
                 ++c.nch;
             }
             const bool defBg = VTERM_COLOR_IS_DEFAULT_BG(&vc.bg);
-            QColor fg = VTERM_COLOR_IS_DEFAULT_FG(&vc.fg) ? fgDefault : toQColor(vc.fg);
-            QColor bg = defBg ? bgDefault : toQColor(vc.bg);
+            QRgb fg = VTERM_COLOR_IS_DEFAULT_FG(&vc.fg) ? fgDefault : toQColor(vc.fg).rgb();
+            QRgb bg = defBg ? bgDefault : toQColor(vc.bg).rgb();
             bool hasBg = !defBg;
             if (bool(vc.attrs.reverse) != m_reverseScreen) {
                 std::swap(fg, bg);
@@ -2632,7 +2818,7 @@ void TerminalView::paint(QPainter *p)
                     if (!(Pos{abs, col} < hint.start) && Pos{abs, col} < hint.end) { in = true; break; }
                 }
                 if (!in)
-                    line[size_t(col)].fg.setAlphaF(0.35);
+                    line[size_t(col)].fg = (line[size_t(col)].fg & 0xffffff) | 0x59000000; // 35 %
             }
         }
 
@@ -2643,7 +2829,7 @@ void TerminalView::paint(QPainter *p)
             int end = col + 1;
             while (end < m_cols && line[size_t(end)].hasBg && line[size_t(end)].bg == c.bg)
                 ++end;
-            p->fillRect(QRectF(col * m_cellW, y, (end - col) * m_cellW, m_cellH), c.bg);
+            p->fillRect(QRectF(col * m_cellW, y, (end - col) * m_cellW, m_cellH), QColor::fromRgba(c.bg));
             col = end;
         }
 
@@ -2760,7 +2946,7 @@ void TerminalView::paint(QPainter *p)
                 col += w;
                 continue;
             }
-            const QColor fg = atCursor ? m_cursorTextColor : c.fg;
+            const QColor fg = atCursor ? m_cursorTextColor : QColor::fromRgba(c.fg);
             const qreal x = col * m_cellW;
 
             if (c.nch == 1 && w == 1 && isSimple(c.ch[0]) && !atCursor) {
@@ -2778,19 +2964,16 @@ void TerminalView::paint(QPainter *p)
                     ++end;
                 }
                 while (run.endsWith(QLatin1Char(' '))) run.chop(1);
-                p->setFont(m_fonts[c.font]);
                 p->setPen(fg);
-                p->drawText(QPointF(x, y + m_ascent), run);
+                drawRun(p, QPointF(x, y + m_ascent), run, c.font);
                 col = end;
                 continue;
             }
 
             const QRectF cellRect(x, y, w * m_cellW, m_cellH);
             if (!(c.nch == 1 && drawBlockElement(p, c.ch[0], cellRect, fg))) {
-                p->setFont(m_fonts[c.font]);
                 p->setPen(fg);
-                p->drawText(QPointF(x, y + m_ascent),
-                            QString::fromUcs4(reinterpret_cast<const char32_t *>(c.ch), c.nch));
+                drawRun(p, QPointF(x, y + m_ascent), QString::fromUcs4(reinterpret_cast<const char32_t *>(c.ch), c.nch), c.font);
             }
             col += w;
         }
@@ -2810,7 +2993,7 @@ void TerminalView::paint(QPainter *p)
             if (!c.attrs.underline && !c.attrs.strike)
                 continue;
             const bool atCursor = cursorRow && blockCursor && col == cursorCol;
-            const QColor fg = atCursor ? m_cursorTextColor : c.fg;
+            const QColor fg = atCursor ? m_cursorTextColor : QColor::fromRgba(c.fg);
             const qreal x = col * m_cellW;
             const qreal thick = qMax<qreal>(1, qRound(m_cellH / 16.0));
             const qreal uy = y + qMin(m_cellH - thick, m_ascent + thick + 1);
@@ -2881,7 +3064,7 @@ void TerminalView::paint(QPainter *p)
             p->setBrush(m_hintColor);
             p->drawRoundedRect(pill, pill.height() / 2, pill.height() / 2);
             p->setFont(f);
-            p->setPen(bgDefault);
+            p->setPen(QColor::fromRgb(bgDefault));
             p->drawText(pill, Qt::AlignCenter, rest);
             p->setRenderHint(QPainter::Antialiasing, false);
         }

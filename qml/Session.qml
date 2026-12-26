@@ -31,6 +31,7 @@ Item {
     // Text the shell might run straight away: paste it with term.sendPaste() if that's fine
     signal pasteQuestion(string text, bool runs, bool root)
     property bool acceptDrops: true
+    property bool showProgress: false // along the top: the tab bar that would show it is hidden
     property bool canDrag: false     // set by Main: there's somewhere to move it
     property bool lifted: false      // being dragged right now
 
@@ -247,6 +248,14 @@ Item {
                 }
             }
         }
+    }
+
+    ProgressLine {
+        visible: session.showProgress && term.progressState > 0
+        anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: session.cardRadius; rightMargin: session.cardRadius; topMargin: 3 }
+        mode: term.progressState
+        value: term.progressValue
+        z: 5
     }
 
     // Bell: a brief yellow outline around the pane

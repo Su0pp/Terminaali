@@ -6,6 +6,8 @@
 #include <QImage>
 #include <QSet>
 #include <QQuickPaintedItem>
+#include <QCache>
+#include <QGlyphRun>
 #include <QTimer>
 #include <QVariantList>
 
@@ -17,6 +19,8 @@
 #include <vector>
 
 extern "C" {
+#include "packedline.h"
+
 #include <vterm.h>
 }
 
@@ -96,6 +100,11 @@ class TerminalView : public QQuickPaintedItem
     // A command to run once the shell is ready for it (set once, at creation)
     Q_PROPERTY(QString startCommand MEMBER m_startCommand NOTIFY programChanged)
 
+    // How far along the program says it is (OSC 9;4): 0 = it doesn't, 1 = progressValue
+    // percent, 2 = failed, 3 = working but can't tell how far, 4 = paused
+    Q_PROPERTY(int progressState READ progressState NOTIFY progressChanged)
+    Q_PROPERTY(int progressValue READ progressValue NOTIFY progressChanged)
+
     // Hint mode (Ctrl+Shift+H): letters on every link, path and hash on screen
     Q_PROPERTY(bool hintMode READ hintMode NOTIFY hintModeChanged)
     Q_PROPERTY(int hintCount READ hintCount NOTIFY hintModeChanged)
@@ -127,6 +136,8 @@ public:
     explicit TerminalView(QQuickItem *parent = nullptr);
     ~TerminalView() override;
 
+    QSGNode *updatePaintNode(QSGNode *old, UpdatePaintNodeData *data) override;
+    void itemChange(ItemChange change, const ItemChangeData &value) override;
     void paint(QPainter *painter) override;
 
     QStringList fontFamilies() const { return m_fontFamilies; }
@@ -176,6 +187,8 @@ public:
     bool searchCut() const { return m_searchCut; }
     QVariantList searchMarks() const { return m_searchMarks; }
     qreal searchMark() const;
+    int progressState() const { return m_progressState; }
+    int progressValue() const { return m_progressValue; }
     bool dropHover() const { return m_dropHover; }
     int searchIndex() const { return m_current >= 0 ? m_current + 1 : 0; }
 
@@ -206,6 +219,8 @@ public:
     Q_INVOKABLE int commandAt(qreal y) const;      // the command whose prompt or output is at y, or -1
     Q_INVOKABLE int lastFinishedCommand() const;
     Q_INVOKABLE QString commandText(int index) const;
+    Q_INVOKABLE QString outputOf(int id) const; // the same for one in commandHistory()
+    Q_INVOKABLE QString allText() const;        // the scrollback and the screen
     Q_INVOKABLE QString runningCommand(); // what's running now, as it was typed if that's known, or ""
     Q_INVOKABLE bool runShortcut(const QString &id); // an action with Terminal scope
     Q_INVOKABLE QString commandOutput(int index) const;
@@ -250,6 +265,7 @@ signals:
     void pasteWarningChanged();
     void pasteQuestion(const QString &text, bool runs, bool root); // sendPaste() it if the answer is yes
     void dropHoverChanged();
+    void progressChanged();
     void editorCommandChanged();
     void commandsChanged();
     void hintModeChanged();
@@ -301,20 +317,8 @@ private:
                      void *user);
 
 public:
-    // A cell kept in the scrollback, smaller than libvterm's own
-    struct SbCell
-    {
-        uint32_t ch = 0;
-        uint32_t combining = 0;
-        VTermColor fg, bg;
-        VTermScreenCellAttrs attrs;
-        int8_t width = 1;
-    };
-    struct SbLine
-    {
-        std::vector<SbCell> cells;
-        bool wraps = false; // text carries on in the next line
-    };
+    using SbCell = LineCell;
+    using SbLine = Line;
     // A position between cells: line counts from the very first line ever kept
     struct Pos
     {
@@ -391,7 +395,11 @@ private:
     void applyColors();
     void onReceived(const QByteArray &data);
     void scheduleRepaint();
-    void requestPaint(); // update(), unless a synchronized frame is still arriving
+    // update(), unless a synchronized frame is still arriving
+    void requestPaint();        // the whole view
+    void requestPaintChanged(); // only the rows that look different now
+    void takeRowPrints(std::vector<quint64> &rows, quint64 &all) const;
+    void drawRun(QPainter *p, const QPointF &baseline, const QString &text, int font);
     void restartBlink();
     VTermModifier modifiers(Qt::KeyboardModifiers mods) const;
     bool mouseReporting() const { return m_mouseMode != VTERM_PROP_MOUSE_NONE; }
@@ -439,7 +447,7 @@ private:
     qreal m_wheelAccum = 0;
 
     // Scrollback
-    std::deque<SbLine> m_sb;
+    std::deque<PackedLine> m_sb;
     qint64 m_dropped = 0; // lines thrown away off the top of a full scrollback
     int m_sbLimit = 10000;
     qreal m_scrollPos = 0;
@@ -471,6 +479,13 @@ private:
     QString m_editorCommand;
     QString m_pasteWarning = QStringLiteral("run");
     bool m_dropHover = false;
+    // What each row looked like when it was last painted (see requestPaintChanged)
+    std::vector<quint64> m_rowPrints;
+    quint64 m_viewPrint = 0;
+    quint64 m_paletteChanges = 0;
+    bool m_receiving = false; // output is being read: painting waits for all of it
+    bool m_scrolled = false; // scrollChanged is due
+    QCache<QString, QList<QGlyphRun>> m_shaped{3000}; // text that's been laid out, by font and text
     bool m_acceptDrops = true;
     QColor m_linkColor{0x7a, 0xa2, 0xf7};
     qreal m_defaultFontSize = 11.5;
@@ -508,6 +523,9 @@ private:
     };
     QString m_restoredContent;
     QString m_startCommand;
+    void setProgress(int state, int value);
+    int m_progressState = 0;
+    int m_progressValue = 0;
     void runStartCommand();
     bool m_hintMode = false;
     std::vector<Hint> m_hints;
@@ -672,6 +690,7 @@ private:
     void drawPlaceholder(QPainter *p, const QRectF &cell, quint32 imageId, int row, int col);
 
     QTimer m_infoTimer;
+    bool m_infoAgain = false; // looking once more, a while after the last output
     QString m_fgProcess;
     QString m_cwd;
     bool m_busy = false;

@@ -93,7 +93,10 @@ Window {
             done: list.some(s => s.hasDone),
             news: list.some(s => s.hasActivity),
             panes: list.length,
-            zoomed: !!zoomedOf[tabId] && list.length > 1
+            zoomed: !!zoomedOf[tabId] && list.length > 1,
+            // How far along it is: the focused pane's, or that of the first one that says
+            progress: (f && f.term.progressState > 0 ? f : list.find(s => s.term.progressState > 0) || { term: { progressState: 0 } }).term.progressState,
+            progressValue: (f && f.term.progressState > 0 ? f : list.find(s => s.term.progressState > 0) || { term: { progressValue: 0 } }).term.progressValue
         }
     }
     function changed() {
@@ -232,7 +235,7 @@ Window {
     function requestCloseTab(tabId) {
         const busy = runningIn(sessionsIn(tabId))
         if (busy.length === 0) { removeTab(tabId); return }
-        confirm.ask("Close this tab?", describe(busy) + " in it. Closing the tab stops it.",
+        confirm.need().ask("Close this tab?", describe(busy) + " in it. Closing the tab stops it.",
                     "Close tab", () => removeTab(tabId))
     }
     function requestClosePane(uid) {
@@ -240,7 +243,7 @@ Window {
         if (sessionsIn(tabId).length === 1) { requestCloseTab(tabId); return }
         const busy = runningIn([sessions[uid]])
         if (busy.length === 0) { removePane(uid); return }
-        confirm.ask("Close this pane?", describe(busy) + " in it. Closing the pane stops it.",
+        confirm.need().ask("Close this pane?", describe(busy) + " in it. Closing the pane stops it.",
                     "Close pane", () => removePane(uid))
     }
     function requestCloseOthers(tabId) {
@@ -251,7 +254,7 @@ Window {
         let busy = []
         others.forEach(t => busy = busy.concat(runningIn(sessionsIn(t))))
         if (busy.length === 0) doIt()
-        else confirm.ask("Close the other tabs?", describe(busy) + " in them. Closing them stops it.",
+        else confirm.need().ask("Close the other tabs?", describe(busy) + " in them. Closing them stops it.",
                          "Close tabs", doIt)
     }
 
@@ -264,7 +267,7 @@ Window {
                 : "It ends with a line break, so it runs straight away."
         if (!runs && lines === 1) why = "It waits until you press Enter."
         if (root) why += " It asks for administrator rights, so it can change anything on the system."
-        confirm.ask("Paste " + what + "?", why, "Paste", () => {
+        confirm.need().ask("Paste " + what + "?", why, "Paste", () => {
             if (sessions[uid]) sessions[uid].term.sendPaste(text)
         }, shown.length > 2000 ? shown.substring(0, 2000) + "…" : shown)
     }
@@ -281,7 +284,7 @@ Window {
             for (const u in sessions) busy = busy.concat(runningIn([sessions[u]]))
             if (busy.length > 0) {
                 close.accepted = false
-                confirm.ask("Close this window?", describe(busy) + " in it. Closing the window stops "
+                confirm.need().ask("Close this window?", describe(busy) + " in it. Closing the window stops "
                             + (busy.length === 1 ? "it." : "them."), "Close window", () => closeWindow())
                 return
             }
@@ -529,7 +532,7 @@ Window {
         const ids = next.map(h => h.id)
         if (ids.length !== handleIds.length || ids.some((id, i) => id !== handleIds[i]))
             handleIds = ids
-        if (focusedSession && !confirm.opened && !settingsPage.open && !palette.opened && !layoutDialog.opened) focusedSession.term.forceActiveFocus()
+        if (focusedSession && !confirm.opened && !settingsPage.open && !palette.opened && !layoutDialog.opened && !pathDialog.opened) focusedSession.term.forceActiveFocus()
     }
 
     onCurrentTabChanged: changed()
@@ -620,10 +623,10 @@ Window {
             onNewTab: window.newTab()
             onRenamed: if (window.focusedSession) window.focusedSession.term.forceActiveFocus()
             onTabMenuRequested: (tabId, x, y) => {
-                tabMenu.uid = tabId
+                tabMenu.need().uid = tabId
                 const p = tabStrip.mapToItem(window.contentItem, x, y)
-                tabMenu.x = p.x; tabMenu.y = p.y
-                tabMenu.open()
+                tabMenu.item.x = p.x; tabMenu.item.y = p.y
+                tabMenu.item.open()
             }
         }
     }
@@ -768,19 +771,20 @@ Window {
             onCloseRequested: window.removePane(s.uid)
             onFocusRequested: window.focusPane(s.uid)
             onContextMenuRequested: (x, y) => {
-                contextMenu.terminal = s.term
-                contextMenu.paneUid = s.uid
-                contextMenu.commandIndex = s.term.commandAt(y - s.term.y)
-                contextMenu.panes = window.sessionsIn(window.tabOf(s.uid)).length
+                contextMenu.need().terminal = s.term
+                contextMenu.item.paneUid = s.uid
+                contextMenu.item.commandIndex = s.term.commandAt(y - s.term.y)
+                contextMenu.item.panes = window.sessionsIn(window.tabOf(s.uid)).length
                 const p = s.mapToItem(window.contentItem, x, y)
-                contextMenu.openAt(p.x, p.y)
+                contextMenu.item.openAt(p.x, p.y)
             }
             onCommandFinished: (name, seconds, exitCode) => window.commandFinished(s, name, seconds, exitCode)
             onDragMoved: (x, y) => window.paneDragMoved(s.uid, x, y)
             onDragEnded: window.paneDragEnded(s.uid)
-            acceptDrops: !settingsPage.open && !confirm.opened && !palette.opened && !layoutDialog.opened
+            acceptDrops: !settingsPage.open && !confirm.opened && !palette.opened && !layoutDialog.opened && !pathDialog.opened
             onPasteQuestion: (text, runs, root) => window.askToPaste(s.uid, text, runs, root)
             lifted: window.draggingPane === s.uid
+            showProgress: header.hidden
             onHasBellChanged: window.version++
             onHasActivityChanged: window.version++
             onHasDoneChanged: window.version++
@@ -852,6 +856,7 @@ Window {
         sourceComponent: Component {
             HistoryPanel {
                 session: window.focusedSession
+                onSaveRequested: (text, command) => window.saveText(window.focusedSession, text, command)
                 onClosed: {
                     if (window.focusedSession) window.focusedSession.term.forceActiveFocus()
                     unloadHistory.restart()
@@ -881,8 +886,8 @@ Window {
                 }
                 onSaveLayout: window.saveLayout()
                 onOpenLayout: (name) => { settingsPage.hide(); window.openLayout(Layouts.find(name)) }
-                onEditLayout: (name) => layoutDialog.edit(Layouts.find(name), name)
-                onDeleteLayout: (name) => confirm.ask("Delete this layout?", "“" + name + "” is gone for good. Open windows aren't affected.",
+                onEditLayout: (name) => layoutDialog.need().edit(Layouts.find(name), name)
+                onDeleteLayout: (name) => confirm.need().ask("Delete this layout?", "“" + name + "” is gone for good. Open windows aren't affected.",
                                                       "Delete", () => Layouts.remove(name))
             }
         }
@@ -912,44 +917,104 @@ Window {
 
     // ---------------------------------------------------------------- popups
 
-    ContextMenu {
+    LazyPopup {
         id: contextMenu
-        onNewTabRequested: window.newTab()
-        onNewWindowRequested: window.app.openWindow(window.focusedDirectory())
-        onSplitRequested: (dir) => { window.focusPane(paneUid); window.split(dir) }
-        onClosePaneRequested: window.requestClosePane(paneUid)
-        onMoveToNewTabRequested: window.paneToNewTab(paneUid)
-        onSettingsRequested: settingsPage.show()
-        onSearchRequested: { window.focusPane(paneUid); if (window.focusedSession) window.focusedSession.openSearch() }
-        onPaletteRequested: { window.focusPane(paneUid); Qt.callLater(window.openPalette) }
-        onHistoryRequested: { window.focusPane(paneUid); if (!(historyLoader.item && historyLoader.item.open)) window.toggleHistory() }
-        onClosed: if (window.focusedSession && !confirm.opened) window.focusedSession.term.forceActiveFocus()
+        sourceComponent: Component {
+            ContextMenu {
+                onNewTabRequested: window.newTab()
+                onNewWindowRequested: window.app.openWindow(window.focusedDirectory())
+                onSplitRequested: (dir) => { window.focusPane(paneUid); window.split(dir) }
+                onClosePaneRequested: window.requestClosePane(paneUid)
+                onMoveToNewTabRequested: window.paneToNewTab(paneUid)
+                onSettingsRequested: settingsPage.show()
+                onSearchRequested: { window.focusPane(paneUid); if (window.focusedSession) window.focusedSession.openSearch() }
+                onPaletteRequested: { window.focusPane(paneUid); Qt.callLater(window.openPalette) }
+                onSaveOutputRequested: (index) => {
+                    const s = window.sessions[paneUid]
+                    if (s) window.saveText(s, s.term.commandOutput(index), s.term.commandText(index))
+                }
+                onHistoryRequested: { window.focusPane(paneUid); if (!(historyLoader.item && historyLoader.item.open)) window.toggleHistory() }
+                onClosed: if (window.focusedSession && !confirm.opened) window.focusedSession.term.forceActiveFocus()
+            }
+        }
     }
 
-    TabMenu {
+    LazyPopup {
         id: tabMenu
-        onRename: (tabId) => tabStrip.startRename(tabId)
-        onCloseTab: (tabId) => window.requestCloseTab(tabId)
-        onCloseOthers: (tabId) => window.requestCloseOthers(tabId)
-        onClosed: if (window.focusedSession && !confirm.opened) window.focusedSession.term.forceActiveFocus()
+        sourceComponent: Component {
+            TabMenu {
+                onRename: (tabId) => tabStrip.startRename(tabId)
+                onCloseTab: (tabId) => window.requestCloseTab(tabId)
+                onCloseOthers: (tabId) => window.requestCloseOthers(tabId)
+                onClosed: if (window.focusedSession && !confirm.opened) window.focusedSession.term.forceActiveFocus()
+            }
+        }
     }
 
-    ConfirmDialog {
+    LazyPopup {
         id: confirm
-        onClosed: window.refocus()
+        sourceComponent: Component {
+            ConfirmDialog {
+                onClosed: window.refocus()
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- saving text to a file
+
+    LazyPopup { id: pathDialog; sourceComponent: Component { PathDialog { onClosed: window.refocus() } } }
+    property var saving: null // { request, uid, text, path }: the file picker is open for it
+    function saveText(session, text, command) {
+        if (text.length === 0) { session.say("There's nothing to save"); return }
+        // Named after the command, as far as a file name can be
+        let name = command.split("\n")[0].replace(/[\/\\\x00-\x1f]+/g, "_").replace(/^[.\s]+/, "").substring(0, 60).trim()
+        if (name.length === 0) name = "terminal " + Qt.formatDateTime(new Date(), "yyyy-MM-dd HH.mm")
+        const folder = session.term.liveDirectory() || homeDirectory
+        saving = { uid: session.uid, text: text + "\n", path: folder.replace(/\/$/, "") + "/" + name + ".txt",
+                   request: FilePicker.save("Save to a file", folder, name + ".txt") }
+    }
+    function writeTo(path, job) {
+        const problem = Config.writeText(path, job.text)
+        const s = sessions[job.uid] || focusedSession
+        if (s) s.say(problem.length > 0 ? "Couldn't save it: " + problem : "Saved " + path.substring(path.lastIndexOf("/") + 1))
+    }
+    Connections {
+        target: FilePicker
+        enabled: window.saving !== null
+        function onPicked(request, path) {
+            const job = window.saving
+            if (!job || job.request !== request) return
+            window.saving = null
+            window.writeTo(path, job)
+        }
+        function onCancelled(request) { if (window.saving && window.saving.request === request) window.saving = null }
+        function onUnavailable(request) {
+            const job = window.saving
+            if (!job || job.request !== request) return
+            window.saving = null
+            pathDialog.need().ask(job.path, path => window.writeTo(path, job))
+        }
     }
 
     // ---------------------------------------------------------------- command palette and layouts
 
-    CommandPalette {
+    LazyPopup {
         id: palette
-        onDone: window.refocus()
+        sourceComponent: Component {
+            CommandPalette {
+                onDone: window.refocus()
+            }
+        }
     }
-    LayoutDialog {
+    LazyPopup {
         id: layoutDialog
-        onSaved: (name) => { if (window.focusedSession) window.focusedSession.say("Saved “" + name + "”") }
-        onFailed: if (window.focusedSession) window.focusedSession.say("Couldn't write " + Config.layoutsFile)
-        onClosed: window.refocus()
+        sourceComponent: Component {
+            LayoutDialog {
+                onSaved: (name) => { if (window.focusedSession) window.focusedSession.say("Saved “" + name + "”") }
+                onFailed: if (window.focusedSession) window.focusedSession.say("Couldn't write " + Config.layoutsFile)
+                onClosed: window.refocus()
+            }
+        }
     }
     function refocus() {
         if (settingsPage.open) settingsLoader.item.forceActiveFocus()
@@ -980,7 +1045,7 @@ Window {
         if (!term) return true
         if (id === "copy") return term.hasSelection
         if (/^(page|scroll)|^clearScrollback$/.test(id)) return !term.altScreen && term.scrollbackSize > 0
-        if (/^(previous|next)Prompt$|^selectOutput$|^history$/.test(id)) return !term.altScreen && term.hasShellIntegration
+        if (/^(previous|next)Prompt$|^selectOutput$|^saveOutput$|^history$/.test(id)) return !term.altScreen && term.hasShellIntegration
         return true
     }
     function layoutEntries() {
@@ -1010,7 +1075,7 @@ Window {
                 if (w !== window || t.uid !== currentTab)
                     list.push({ id: "tab:" + t.uid, name: t.label, group: w === window ? "Tab" : w.quick ? "Tab in the quick terminal" : "Tab in another window",
                                 keys: "", run: () => w.goToTab(t.uid) })
-        palette.show(list.concat(layoutEntries()), "Search actions, tabs and layouts")
+        palette.need().show(list.concat(layoutEntries()), "Search actions, tabs and layouts")
     }
 
     // A layout's tabs, added after the ones already open
@@ -1035,7 +1100,7 @@ Window {
             const t = tabs.get(i)
             out.tabs.push({ title: t.customTitle, zoomed: !!zoomedOf[t.uid], focus: Math.max(0, leaves(trees[t.uid]).indexOf(focusOf[t.uid])), tree: copy(trees[t.uid]) })
         }
-        layoutDialog.edit(out)
+        layoutDialog.need().edit(out)
     }
 
     // ---------------------------------------------------------------- keyboard
@@ -1045,11 +1110,11 @@ Window {
     Connections {
         target: Shortcuts
         function onActivated(target, id) {
-            if (target !== window || confirm.opened || layoutDialog.opened) return
+            if (target !== window || confirm.opened || layoutDialog.opened || pathDialog.opened) return
             if (!palette.opened) { window.runShortcut(id); return }
             // The palette's own keys close it again; others do what they do once it's gone
-            if (id !== "palette") palette.chosen = () => window.runShortcut(id)
-            palette.close()
+            if (id !== "palette") palette.item.chosen = () => window.runShortcut(id)
+            palette.item.close()
         }
     }
     function runShortcut(id) {
@@ -1064,8 +1129,16 @@ Window {
         case "moveTabRight": moveTab(1); break
         case "renameTab": tabStrip.startRename(currentTab); break
         case "palette": openPalette(); break
-        case "openLayout": palette.show(layoutEntries(), "Open a layout"); break
+        case "openLayout": palette.need().show(layoutEntries(), "Open a layout"); break
         case "saveLayout": saveLayout(); break
+        case "saveAll": if (focusedSession) saveText(focusedSession, focusedSession.term.allText(), ""); break
+        case "saveOutput": {
+            if (!focusedSession) break
+            const last = focusedSession.term.lastFinishedCommand()
+            if (last >= 0) saveText(focusedSession, focusedSession.term.commandOutput(last), focusedSession.term.commandText(last))
+            else focusedSession.say("No finished command here. This needs shell integration.")
+            break
+        }
         case "settings": settingsPage.open ? settingsPage.hide() : settingsPage.show(); break
         case "splitRight": split("h"); break
         case "splitDown": split("v"); break

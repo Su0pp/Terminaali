@@ -18,6 +18,46 @@
 namespace {
 constexpr uint32_t kFiller = 0xffffffffu; // right half of a wide character
 
+// A line while it's being rewrapped. Most only move, so they stay packed unless looked into.
+struct Row
+{
+    Row() = default;
+    Row(PackedLine &&p) : wraps(p.wraps), m_packed(std::move(p)), m_isPacked(true) {}
+    Row(Line &&l) : wraps(l.wraps), m_line(std::move(l)) {}
+
+    int size() const { return m_isPacked ? m_packed.size() : int(m_line.cells.size()); }
+    bool empty() const { return size() == 0; }
+    std::vector<LineCell> &cells()
+    {
+        if (m_isPacked) {
+            m_line = m_packed.unpack();
+            m_packed = PackedLine();
+            m_isPacked = false;
+        }
+        return m_line.cells;
+    }
+    PackedLine packed()
+    {
+        m_line.wraps = wraps;
+        PackedLine p = m_isPacked ? std::move(m_packed) : PackedLine(m_line);
+        p.wraps = wraps;
+        return p;
+    }
+    Line line()
+    {
+        cells();
+        m_line.wraps = wraps;
+        return std::move(m_line);
+    }
+
+    bool wraps = false;
+
+private:
+    Line m_line;
+    PackedLine m_packed;
+    bool m_isPacked = false;
+};
+
 bool hasText(const TerminalView::SbCell &c) { return c.ch != 0 && !graphics::isMarker(c.ch); }
 } // namespace
 
@@ -133,7 +173,7 @@ void TerminalView::relayout(std::vector<SbLine> &&screen, VTermPos cursor, int r
     const int oldCols = m_layoutCols;
     const size_t oldTop = m_sb.size();
     const size_t oldCount = oldTop + screen.size();
-    std::vector<SbLine> old;
+    std::vector<Row> old;
     old.reserve(oldCount);
     std::move(m_sb.begin(), m_sb.end(), std::back_inserter(old));
     std::move(screen.begin(), screen.end(), std::back_inserter(old));
@@ -142,7 +182,7 @@ void TerminalView::relayout(std::vector<SbLine> &&screen, VTermPos cursor, int r
     const size_t cursorRow = qMin(oldTop + size_t(qMax(0, cursor.row)), oldCount - 1);
     size_t oldLast = cursorRow; // the last row in use
     for (size_t r = oldCount; r-- > cursorRow;)
-        if (!old[r].cells.empty()) {
+        if (!old[r].empty()) {
             oldLast = r;
             break;
         }
@@ -150,12 +190,12 @@ void TerminalView::relayout(std::vector<SbLine> &&screen, VTermPos cursor, int r
     // With the last column just written the cursor stays on it, and only the next character
     // goes to a new row. libvterm doesn't say when that's so, but it looks like this:
     // (on its first half, if it's a wide one)
-    if (int(old[cursorRow].cells.size()) == oldCols && hasText(old[cursorRow].cells.back()) && !old[cursorRow].wraps
-        && cursor.col == oldCols - (oldCols > 1 && old[cursorRow].cells.back().ch == kFiller ? 2 : 1))
+    if (old[cursorRow].size() == oldCols && hasText(old[cursorRow].cells().back()) && !old[cursorRow].wraps
+        && cursor.col == oldCols - (oldCols > 1 && old[cursorRow].cells().back().ch == kFiller ? 2 : 1))
         cursor.col = oldCols;
 
     // Lines rewrapped, and where the start of each old row went
-    std::vector<SbLine> now;
+    std::vector<Row> now;
     std::vector<std::pair<int, int>> startOf(oldCount); // row, column
     now.reserve(oldCount);
     std::pair<int, int> cursorAt(-1, 0);
@@ -170,7 +210,7 @@ void TerminalView::relayout(std::vector<SbLine> &&screen, VTermPos cursor, int r
             while (last + 1 < oldCount && old[last].wraps)
                 ++last;
             const bool hasCursor = cursorRow >= first && cursorRow <= last;
-            if (first == last && int(old[first].cells.size()) <= cols) { // most lines
+            if (first == last && old[first].size() <= cols) { // most lines
                 startOf[first] = {int(now.size()), 0};
                 if (hasCursor)
                     cursorAt = {int(now.size()), cursor.col};
@@ -181,21 +221,21 @@ void TerminalView::relayout(std::vector<SbLine> &&screen, VTermPos cursor, int r
             }
             now.emplace_back();
             auto put = [&](const SbCell *cells, int width) {
-                if (int(now.back().cells.size()) + width > cols) {
+                if (now.back().size() + width > cols) {
                     now.back().wraps = true;
                     now.emplace_back();
                 }
-                now.back().cells.insert(now.back().cells.end(), cells, cells + width);
+                now.back().cells().insert(now.back().cells().end(), cells, cells + width);
             };
             for (size_t r = first; r <= last; ++r) {
-                std::vector<SbCell> &cells = old[r].cells;
-                if (r < last && int(cells.size()) == oldCols && cells.back().ch == 0 && !old[r + 1].cells.empty()
-                    && old[r + 1].cells.front().width == 2)
+                std::vector<SbCell> &cells = old[r].cells();
+                if (r < last && int(cells.size()) == oldCols && cells.back().ch == 0 && !old[r + 1].empty()
+                    && old[r + 1].cells().front().width == 2)
                     cells.pop_back(); // the same cell, with a background colour
                 if (r < last && int(cells.size()) < oldCols) {
                     // A row that wraps is full, except for a cell at its end that a wide
                     // character didn't fit in
-                    const std::vector<SbCell> &next = old[r + 1].cells;
+                    const std::vector<SbCell> &next = old[r + 1].cells();
                     if (next.empty() || next.front().width != 2) {
                         SbCell blank;
                         blank.fg.type = VTERM_COLOR_DEFAULT_FG;
@@ -215,28 +255,28 @@ void TerminalView::relayout(std::vector<SbLine> &&screen, VTermPos cursor, int r
                     if (started)
                         return;
                     started = true;
-                    const bool fits = int(now.back().cells.size()) + width <= cols;
-                    startOf[r] = {int(now.size()) - (fits ? 1 : 0), fits ? int(now.back().cells.size()) : 0};
+                    const bool fits = now.back().size() + width <= cols;
+                    startOf[r] = {int(now.size()) - (fits ? 1 : 0), fits ? now.back().size() : 0};
                 };
                 for (size_t i = 0; i < text;) {
                     const int width = i + 1 < cells.size() && cells[i + 1].ch == kFiller ? 2 : 1;
                     start(width);
                     put(&cells[i], qMin(width, cols));
                     if (r == cursorRow && cursor.col >= int(i) && cursor.col < int(i) + width)
-                        cursorAt = {int(now.size()) - 1, int(now.back().cells.size()) - width + cursor.col - int(i)};
+                        cursorAt = {int(now.size()) - 1, now.back().size() - width + cursor.col - int(i)};
                     i += size_t(width);
                 }
                 start(1);
-                const int end = int(now.back().cells.size()); // of the text, in this row
-                for (size_t i = text; i < cells.size() && int(now.back().cells.size()) < cols; ++i)
-                    now.back().cells.push_back(cells[i]);
+                const int end = now.back().size(); // of the text, in this row
+                for (size_t i = text; i < cells.size() && now.back().size() < cols; ++i)
+                    now.back().cells().push_back(cells[i]);
                 if (r == cursorRow && cursorAt.first < 0) // past the text
                     cursorAt = {int(now.size()) - 1, end + cursor.col - int(text)};
             }
             first = last + 1;
         }
     }
-    const std::vector<SbCell> &cursorCells = now[size_t(cursorAt.first)].cells;
+    const std::vector<SbCell> &cursorCells = now[size_t(cursorAt.first)].cells();
     const bool atEnd = cursorAt.second == cols && int(cursorCells.size()) == cols
                        && hasText(cursorCells.back());
     cursorAt.second = qMin(cursorAt.second, cols - 1);
@@ -254,7 +294,7 @@ void TerminalView::relayout(std::vector<SbLine> &&screen, VTermPos cursor, int r
     // left (after clear, say) keeps its first line at the top for as long as it all fits.
     int newLast = cursorAt.first;
     for (int r = int(now.size()) - 1; r > newLast; --r)
-        if (!now[size_t(r)].cells.empty())
+        if (!now[size_t(r)].empty())
             newLast = r;
     int top = roomLeft ? startOf[oldTop].first : newLast - rows + 1;
     top = qMax(top, newLast - rows + 1);
@@ -299,7 +339,7 @@ void TerminalView::relayout(std::vector<SbLine> &&screen, VTermPos cursor, int r
 
     // The scrollback gets what's above
     for (int r = 0; r < top; ++r)
-        m_sb.push_back(std::move(now[size_t(r)]));
+        m_sb.push_back(now[size_t(r)].packed());
     m_layoutCols = cols;
     trimScrollback();
 
@@ -308,7 +348,7 @@ void TerminalView::relayout(std::vector<SbLine> &&screen, VTermPos cursor, int r
     m_resizing = true;
     m_handOver.clear();
     for (int i = 0; i < rows; ++i)
-        m_handOver.push_back(size_t(top + i) < now.size() ? std::move(now[size_t(top + i)]) : SbLine());
+        m_handOver.push_back(size_t(top + i) < now.size() ? now[size_t(top + i)].line() : SbLine());
     auto feed = [this](const QByteArray &bytes) { vterm_input_write(m_vt, bytes.constData(), size_t(bytes.size())); };
     std::vector<bool> continued(size_t(rows), false);
     for (int i = 0; i < rows; ++i)
@@ -350,7 +390,7 @@ int TerminalView::cbPushLine(int cols, const VTermScreenCell *cells, void *user)
     auto *self = static_cast<TerminalView *>(user);
     if (self->m_resizing)
         return 1; // relayout() has it already
-    SbLine line = packLine(cells, cols);
+    PackedLine line(packLine(cells, cols));
     // libvterm has moved the rows' flags up by now, so the first row is the one after this
     const VTermLineInfo *next = vterm_state_get_lineinfo(self->m_state, 0);
     line.wraps = next && next->continuation;
@@ -362,7 +402,7 @@ int TerminalView::cbPushLine(int cols, const VTermScreenCell *cells, void *user)
         self->m_scrollTarget += 1;
     }
     self->trimScrollback();
-    emit self->scrollChanged();
+    self->m_scrolled = true; // said once, when all that came in has been read
     return 1;
 }
 

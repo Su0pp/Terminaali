@@ -1,5 +1,10 @@
 cmake_minimum_required(VERSION 3.21)
-project(terminaali VERSION 0.16.0 LANGUAGES CXX)
+project(terminaali VERSION 0.17.0 LANGUAGES CXX)
+
+# Without a build type there's no optimization at all, and output is drawn several times slower
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Release, RelWithDebInfo or Debug" FORCE)
+endif()
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -17,10 +22,12 @@ qt_add_executable(terminaali
     src/main.cpp
     src/ptyprocess.h src/ptyprocess.cpp
     src/terminalview.h src/terminalview.cpp src/terminalview_images.cpp src/terminalview_reflow.cpp src/terminalview_programs.cpp src/terminalview_paste.cpp
+    src/packedline.h src/packedline.cpp
     src/opener.h src/opener.cpp
     src/keyencoder.h src/keyencoder.cpp
     src/shortcuts.h src/shortcuts.cpp
     src/graphics.h src/graphics.cpp
+    src/filepicker.h src/filepicker.cpp
     src/notifier.h src/notifier.cpp
     src/colorscheme.h src/colorscheme.cpp
     src/config.h src/config.cpp
@@ -38,7 +45,7 @@ qt_add_qml_module(terminaali
         qml/App.qml
         qml/Main.qml
         qml/Theme.qml
-        qml/Cookie.qml
+        qml/Cookie.qml qml/ProgressLine.qml
         qml/ContextMenu.qml
         qml/MenuEntry.qml
         qml/TabMenu.qml
@@ -47,7 +54,7 @@ qt_add_qml_module(terminaali
         qml/SearchBar.qml
         qml/ShortcutsPage.qml qml/HistoryPanel.qml qml/StickyCommand.qml
         qml/ConfirmDialog.qml
-        qml/CommandPalette.qml qml/Layouts.qml qml/LayoutDialog.qml
+        qml/CommandPalette.qml qml/Layouts.qml qml/LayoutDialog.qml qml/PathDialog.qml qml/LazyPopup.qml
         qml/Prefs.qml
         qml/Switch.qml
         qml/Segmented.qml

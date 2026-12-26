@@ -11,6 +11,7 @@ Rectangle {
     property bool failedOnly: false
     property var entries: []
     signal closed
+    signal saveRequested(string text, string command)
 
     function show() { reload(); list.currentIndex = 0; list.positionViewAtBeginning(); open = true; field.forceActiveFocus(); field.selectAll() }
     function hide() { if (open) { open = false; closed() } }
@@ -203,7 +204,8 @@ Rectangle {
                     color: row.failed ? Theme.red : Theme.muted
                     font { family: Theme.uiFont; pixelSize: 12 }
                 }
-                Row {
+                Flow { // goes on to a second row in a narrow panel
+                    width: parent.width
                     visible: row.chosen
                     topPadding: 4
                     spacing: 6
@@ -214,6 +216,15 @@ Rectangle {
                         label: "Copy output"
                         visible: row.modelData.reachable
                         onClicked: panel.say(panel.term.copyOutputOf(row.modelData.id) ? "Copied the output" : "It printed nothing")
+                    }
+                    Action {
+                        label: "Save output"
+                        visible: row.modelData.reachable
+                        onClicked: {
+                            const text = panel.term.outputOf(row.modelData.id)
+                            if (text.length > 0) panel.saveRequested(text, row.modelData.text)
+                            else panel.say("It printed nothing")
+                        }
                     }
                 }
             }

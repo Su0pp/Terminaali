@@ -102,6 +102,7 @@ Shortcuts::Shortcuts(Config *config, QObject *parent) : QObject(parent), m_confi
     add("scrollTop", "Scroll to the top", Terminal, {"Ctrl+Shift+Home"});
     add("scrollBottom", "Scroll to the bottom", Terminal, {"Ctrl+Shift+End"});
     add("clearScrollback", "Clear scrollback", Terminal, {});
+    add("saveAll", "Save everything in the pane to a file", Window, {});
     add("zoomIn", "Bigger text", Terminal, {"Ctrl+=", "Ctrl++"});
     add("zoomOut", "Smaller text", Terminal, {"Ctrl+-"});
     add("zoomReset", "Normal text size", Terminal, {"Ctrl+0"});
@@ -110,6 +111,7 @@ Shortcuts::Shortcuts(Config *config, QObject *parent) : QObject(parent), m_confi
     add("history", "Command history", Window, {"Ctrl+Shift+L"});
     add("previousPrompt", "Previous prompt", Terminal, {"Ctrl+Shift+Up"});
     add("nextPrompt", "Next prompt", Terminal, {"Ctrl+Shift+Down"});
+    add("saveOutput", "Save the last command's output to a file", Window, {});
     add("selectOutput", "Select the last command's output", Terminal, {"Ctrl+Shift+G"});
 
     group = QStringLiteral("Go to a tab");

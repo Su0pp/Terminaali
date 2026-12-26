@@ -36,6 +36,9 @@ public:
     Q_INVOKABLE QString loadSession() const;
     Q_INVOKABLE bool dirExists(const QString &path) const;
     QString sessionPath() const;
+    // Writes a text file wherever you chose; returns what went wrong, or ""
+    Q_INVOKABLE QString writeText(const QString &path, const QString &text) const;
+    Q_INVOKABLE bool fileExists(const QString &path) const;
     // Saved layouts (Layouts.qml) in ~/.config/terminaali/layouts.json
     Q_INVOKABLE bool saveLayouts(const QString &json);
     Q_INVOKABLE QString loadLayouts() const;

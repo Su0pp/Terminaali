@@ -123,3 +123,22 @@ QString Config::defaultEditor() const
 {
     return opener::defaultEditor();
 }
+
+static QString expanded(const QString &path)
+{
+    return path.startsWith(QLatin1String("~/")) ? QDir::homePath() + path.mid(1) : path;
+}
+
+QString Config::writeText(const QString &path, const QString &text) const
+{
+    QSaveFile file(expanded(path));
+    if (!file.open(QIODevice::WriteOnly))
+        return file.errorString();
+    file.write(text.toUtf8());
+    return file.commit() ? QString() : file.errorString();
+}
+
+bool Config::fileExists(const QString &path) const
+{
+    return QFileInfo(expanded(path)).isFile();
+}

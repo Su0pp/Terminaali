@@ -133,10 +133,12 @@ Item {
                         // redraws the window, so this keeps a running program nearly free.
                         // It rests while Terminaali isn't focused.
                         Timer {
-                            interval: 350
+                            property int turns: 0
+                            interval: turns < 85 ? 350 : 1400 // slower once it's been half a minute
                             repeat: true
+                            onRunningChanged: turns = 0
                             running: spinner.visible && Window.window !== null && Window.window.active
-                            onTriggered: spinner.rotation = (spinner.rotation + 360 / 14) % 360
+                            onTriggered: { spinner.rotation = (spinner.rotation + 360 / 14) % 360; ++turns }
                         }
                     }
                     Rectangle {
@@ -150,6 +152,13 @@ Item {
                         Behavior on width { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutBack } }
                         Behavior on color { ColorAnimation { duration: Theme.fast } }
                     }
+                }
+
+                ProgressLine {
+                    visible: !!tab.info && tab.info.progress > 0
+                    anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 14; rightMargin: 14; bottomMargin: 3 }
+                    mode: tab.info ? tab.info.progress : 0
+                    value: tab.info ? tab.info.progressValue : 0
                 }
 
                 Text {

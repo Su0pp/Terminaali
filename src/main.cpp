@@ -10,6 +10,7 @@
 
 #include "colorscheme.h"
 #include "config.h"
+#include "filepicker.h"
 #include "instance.h"
 #include "quickpanel.h"
 #include "shortcuts.h"
@@ -208,6 +209,8 @@ int main(int argc, char *argv[])
     Shortcuts shortcuts(&config);
     qmlRegisterSingletonInstance("TerminaaliCore", 1, 0, "Shortcuts", &shortcuts);
     qmlRegisterSingletonInstance("TerminaaliCore", 1, 0, "Instance", &instance);
+    FilePicker filePicker;
+    qmlRegisterSingletonInstance("TerminaaliCore", 1, 0, "FilePicker", &filePicker);
     QuickPanel quickPanel;
     qmlRegisterSingletonInstance("TerminaaliCore", 1, 0, "QuickPanel", &quickPanel);
 
