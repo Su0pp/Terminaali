@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(terminaali VERSION 0.15.0 LANGUAGES CXX)
+project(terminaali VERSION 0.16.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -29,7 +29,7 @@ qt_add_executable(terminaali
 )
 target_include_directories(terminaali PRIVATE src)
 
-set_source_files_properties(qml/Theme.qml qml/Prefs.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(qml/Theme.qml qml/Prefs.qml qml/Layouts.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 qt_add_qml_module(terminaali
     URI Terminaali
@@ -47,6 +47,7 @@ qt_add_qml_module(terminaali
         qml/SearchBar.qml
         qml/ShortcutsPage.qml qml/HistoryPanel.qml qml/StickyCommand.qml
         qml/ConfirmDialog.qml
+        qml/CommandPalette.qml qml/Layouts.qml qml/LayoutDialog.qml
         qml/Prefs.qml
         qml/Switch.qml
         qml/Segmented.qml

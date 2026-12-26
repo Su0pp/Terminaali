@@ -309,7 +309,13 @@ Rectangle {
         modal: true
         focus: true
         closePolicy: Popup.CloseOnPressOutside
-        T.Overlay.modal: Rectangle { color: "#99000000"; Behavior on opacity { NumberAnimation { duration: Theme.fast } } }
+        T.Overlay.modal: Item { // see ConfirmDialog
+            Rectangle {
+                anchors.fill: parent
+                color: "#99000000"
+                NumberAnimation on opacity { from: 0; to: 1; duration: Theme.fast }
+            }
+        }
         enter: Transition {
             NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.fast }
             NumberAnimation { property: "scale"; from: 0.88; to: 1; duration: Theme.medium; easing.type: Easing.OutBack; easing.overshoot: 1.5 }

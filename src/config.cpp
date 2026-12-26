@@ -2,6 +2,7 @@
 #include "opener.h"
 #include "ptyprocess.h"
 
+#include <QJsonDocument>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -70,24 +71,44 @@ QString Config::sessionPath() const
     return state + QStringLiteral("/terminaali/session.json");
 }
 
-bool Config::saveSession(const QString &json)
+// Written to a temporary file and renamed, so a crash mid-write can't leave half a file.
+// Only you can read it: it may hold what was on screen.
+static bool writeFile(const QString &path, const QString &text)
 {
-    const QString path = sessionPath();
     QDir().mkpath(QFileInfo(path).absolutePath());
-    // Written to a temporary file and renamed, so a crash mid-write can't leave half a file
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly))
         return false;
-    file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner); // it may hold what was on screen
-    file.write(json.toUtf8());
+    file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    file.write(text.toUtf8());
     return file.commit();
 }
 
-QString Config::loadSession() const
+static QString readFile(const QString &path)
 {
-    QFile file(sessionPath());
+    QFile file(path);
     return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
 }
+
+bool Config::saveSession(const QString &json) { return writeFile(sessionPath(), json); }
+QString Config::loadSession() const { return readFile(sessionPath()); }
+
+QString Config::layoutsPath() const
+{
+    return QFileInfo(m_settings.fileName()).absolutePath() + QStringLiteral("/layouts.json");
+}
+
+bool Config::saveLayouts(const QString &json)
+{
+    // One edited by hand into something unreadable is put aside, not written over
+    const QString old = readFile(layoutsPath());
+    if (!old.trimmed().isEmpty() && QJsonDocument::fromJson(old.toUtf8()).isNull()
+        && !writeFile(layoutsPath() + QStringLiteral(".broken"), old))
+        return false;
+    return writeFile(layoutsPath(), json);
+}
+
+QString Config::loadLayouts() const { return readFile(layoutsPath()); }
 
 bool Config::dirExists(const QString &path) const
 {

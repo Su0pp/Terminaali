@@ -44,6 +44,7 @@ public:
     Q_INVOKABLE void remove(const QString &id, const QString &keys);
     Q_INVOKABLE void reset(const QString &id); // back to its defaults
     Q_INVOKABLE void resetAll();
+    Q_INVOKABLE bool isForTerminal(const QString &id) const; // its scope is Terminal
     Q_INVOKABLE QString name(const QString &id) const;
     Q_INVOKABLE QString ownerOf(const QString &keys) const; // the action's id, or ""
     // Why these can't be a shortcut, or something to know about them; "" if neither
@@ -54,7 +55,7 @@ public:
 signals:
     void changed();
     void recordingChanged();
-    void activated(QObject *window, const QString &id);
+    void activated(QObject *target, const QString &id);
     void recorded(const QString &keys, const QString &label);
     // Only modifiers so far: "Ctrl+Shift+", or "" once they're let go
     void modifiersHeld(const QString &label, bool pressed);

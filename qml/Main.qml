@@ -111,7 +111,7 @@ Window {
         return d.length > 0 ? d : startDirectory
     }
 
-    function makeSession(directory, program, args, restoredContent) {
+    function makeSession(directory, program, args, restoredContent, command) {
         const uid = app.allocId()
         if (!program) {
             const sh = Prefs.shellCommand()
@@ -124,7 +124,8 @@ Window {
             arguments: args || [],
             workingDirectory: directory,
             homeDirectory: homeDirectory,
-            restoredContent: restoredContent || ""
+            restoredContent: restoredContent || "",
+            startCommand: command || ""
         })
         sessions[uid] = s
         return uid
@@ -503,6 +504,17 @@ Window {
             if (zoom || tree.leaf !== undefined) place(zoom ? focused : tree.leaf, 0, 0, panes.width, panes.height, true)
             else walk(tree, 0, 0, panes.width, panes.height)
         }
+        // Panes in other tabs start once they're looked at, except ones with a command to run
+        for (const t in trees) {
+            const waiting = Number(t) !== currentTab && panes.width > 0
+                            && leaves(trees[t]).some(u => sessions[u] && sessions[u].width < 1 && sessions[u].startCommand.length > 0)
+            if (!waiting) continue
+            const shownNow = visibleUids.length, dividers = list.length
+            if (trees[t].leaf !== undefined) place(trees[t].leaf, 0, 0, panes.width, panes.height, true)
+            else walk(trees[t], 0, 0, panes.width, panes.height)
+            visibleUids.length = shownNow
+            list.length = dividers
+        }
         for (const u in sessions) {
             const s = sessions[u]
             const on = visibleUids.indexOf(Number(u)) >= 0
@@ -517,7 +529,7 @@ Window {
         const ids = next.map(h => h.id)
         if (ids.length !== handleIds.length || ids.some((id, i) => id !== handleIds[i]))
             handleIds = ids
-        if (focusedSession && !confirm.opened && !settingsPage.open) focusedSession.term.forceActiveFocus()
+        if (focusedSession && !confirm.opened && !settingsPage.open && !palette.opened && !layoutDialog.opened) focusedSession.term.forceActiveFocus()
     }
 
     onCurrentTabChanged: changed()
@@ -766,7 +778,7 @@ Window {
             onCommandFinished: (name, seconds, exitCode) => window.commandFinished(s, name, seconds, exitCode)
             onDragMoved: (x, y) => window.paneDragMoved(s.uid, x, y)
             onDragEnded: window.paneDragEnded(s.uid)
-            acceptDrops: !settingsPage.open && !confirm.opened
+            acceptDrops: !settingsPage.open && !confirm.opened && !palette.opened && !layoutDialog.opened
             onPasteQuestion: (text, runs, root) => window.askToPaste(s.uid, text, runs, root)
             lifted: window.draggingPane === s.uid
             onHasBellChanged: window.version++
@@ -867,6 +879,11 @@ Window {
                     if (window.focusedSession) window.focusedSession.term.forceActiveFocus()
                     unloadSettings.restart()
                 }
+                onSaveLayout: window.saveLayout()
+                onOpenLayout: (name) => { settingsPage.hide(); window.openLayout(Layouts.find(name)) }
+                onEditLayout: (name) => layoutDialog.edit(Layouts.find(name), name)
+                onDeleteLayout: (name) => confirm.ask("Delete this layout?", "“" + name + "” is gone for good. Open windows aren't affected.",
+                                                      "Delete", () => Layouts.remove(name))
             }
         }
     }
@@ -890,6 +907,7 @@ Window {
     }
     // For main.cpp's test snapshots
     function showPage(name: string) { if (name === "settings") settingsPage.show(); else if (name === "history") toggleHistory()
+        else if (name === "palette") openPalette(); else if (name === "layout") saveLayout()
         else if (name === "shortcuts") { settingsPage.show(); settingsLoader.item.showShortcuts() } }
 
     // ---------------------------------------------------------------- popups
@@ -903,6 +921,7 @@ Window {
         onMoveToNewTabRequested: window.paneToNewTab(paneUid)
         onSettingsRequested: settingsPage.show()
         onSearchRequested: { window.focusPane(paneUid); if (window.focusedSession) window.focusedSession.openSearch() }
+        onPaletteRequested: { window.focusPane(paneUid); Qt.callLater(window.openPalette) }
         onHistoryRequested: { window.focusPane(paneUid); if (!(historyLoader.item && historyLoader.item.open)) window.toggleHistory() }
         onClosed: if (window.focusedSession && !confirm.opened) window.focusedSession.term.forceActiveFocus()
     }
@@ -917,7 +936,106 @@ Window {
 
     ConfirmDialog {
         id: confirm
-        onClosed: if (window.focusedSession) window.focusedSession.term.forceActiveFocus()
+        onClosed: window.refocus()
+    }
+
+    // ---------------------------------------------------------------- command palette and layouts
+
+    CommandPalette {
+        id: palette
+        onDone: window.refocus()
+    }
+    LayoutDialog {
+        id: layoutDialog
+        onSaved: (name) => { if (window.focusedSession) window.focusedSession.say("Saved “" + name + "”") }
+        onFailed: if (window.focusedSession) window.focusedSession.say("Couldn't write " + Config.layoutsFile)
+        onClosed: window.refocus()
+    }
+    function refocus() {
+        if (settingsPage.open) settingsLoader.item.forceActiveFocus()
+        else if (focusedSession && !confirm.opened) focusedSession.term.forceActiveFocus()
+    }
+
+    // The open tabs, for the palette of any window
+    function tabList() {
+        const out = []
+        for (let i = 0; i < tabs.count; ++i) out.push({ uid: tabs.get(i).uid, label: tabLabel(tabs.get(i).uid) || "Terminaali" })
+        return out
+    }
+    function goToTab(tabId) {
+        if (indexOfTab(tabId) < 0) return
+        currentTab = tabId
+        tabStrip.ensureVisible(tabId)
+        if (quick && !shownQuick) reveal()
+        else if (!active) { raise(); requestActivate() }
+    }
+
+    // Whether an action would do anything right now
+    function applies(id) {
+        const term = focusedSession ? focusedSession.term : null
+        const several = sessionsIn(currentTab).length > 1
+        if (id === "palette" || id === "lastTab" || /^tab\d$/.test(id)) return false // tabs are listed by name
+        if (/^(focus|swap)(Left|Right|Up|Down)$/.test(id) || id === "zoomPane" || id === "paneToNewTab") return several
+        if (/^(next|previous)Tab$|^moveTab/.test(id)) return tabs.count > 1
+        if (!term) return true
+        if (id === "copy") return term.hasSelection
+        if (/^(page|scroll)|^clearScrollback$/.test(id)) return !term.altScreen && term.scrollbackSize > 0
+        if (/^(previous|next)Prompt$|^selectOutput$|^history$/.test(id)) return !term.altScreen && term.hasShellIntegration
+        return true
+    }
+    function layoutEntries() {
+        Layouts.reload()
+        return Layouts.list.map(l => ({
+            id: "layout:" + l.name, name: l.name, group: "Layout  ·  " + Layouts.describe(l), keys: "",
+            run: () => openLayout(l), other: () => app.openWindow(focusedDirectory(), "", [], l)
+        }))
+    }
+    function openPalette() {
+        const list = []
+        const act = (id) => () => {
+            if (settingsPage.open && id !== "settings") settingsPage.hide()
+            if (Shortcuts.isForTerminal(id)) { if (focusedSession) focusedSession.term.runShortcut(id) }
+            else runShortcut(id)
+        }
+        for (const g of Shortcuts.groups)
+            for (const a of g.actions)
+                if (applies(a.id))
+                    list.push({ id: a.id, name: a.name, group: g.title, keys: a.keys.length > 0 ? a.keys[0].label : "", run: act(a.id) })
+        list.push({ id: "editShortcuts", name: "Edit shortcuts", group: "Settings", keys: "", run: () => showPage("shortcuts") })
+        if (tabs.count > 1)
+            list.push({ id: "closeOthers", name: "Close other tabs", group: "Windows and tabs", keys: "", run: () => requestCloseOthers(currentTab) })
+        const open = app.windows.concat(app.quickWindow ? [app.quickWindow] : [])
+        for (const w of open)
+            for (const t of w.tabList())
+                if (w !== window || t.uid !== currentTab)
+                    list.push({ id: "tab:" + t.uid, name: t.label, group: w === window ? "Tab" : w.quick ? "Tab in the quick terminal" : "Tab in another window",
+                                keys: "", run: () => w.goToTab(t.uid) })
+        palette.show(list.concat(layoutEntries()), "Search actions, tabs and layouts")
+    }
+
+    // A layout's tabs, added after the ones already open
+    function openLayout(layout) {
+        if (!layout) return
+        const first = tabs.count
+        if (!addTabs(layout.tabs)) return
+        currentTab = tabs.get(first + Math.max(0, Math.min(tabs.count - first - 1, layout.current || 0))).uid
+        changed()
+        Qt.callLater(() => tabStrip.ensureVisible(currentTab))
+    }
+    // This window's tabs, splits and folders, with what's running now as each pane's command
+    function saveLayout() {
+        const out = { name: "", current: Math.max(0, indexOfTab(currentTab)), tabs: [] }
+        const home = dir => dir === homeDirectory ? "~" : dir.indexOf(homeDirectory + "/") === 0 ? "~" + dir.substring(homeDirectory.length) : dir
+        const copy = node => {
+            if (node.leaf === undefined) return { dir: node.dir, ratio: Math.round(node.ratio * 1000) / 1000, a: copy(node.a), b: copy(node.b) }
+            const term = sessions[node.leaf].term
+            return { leaf: { dir: home(term.liveDirectory()), command: term.runningCommand() } }
+        }
+        for (let i = 0; i < tabs.count; ++i) {
+            const t = tabs.get(i)
+            out.tabs.push({ title: t.customTitle, zoomed: !!zoomedOf[t.uid], focus: Math.max(0, leaves(trees[t.uid]).indexOf(focusOf[t.uid])), tree: copy(trees[t.uid]) })
+        }
+        layoutDialog.edit(out)
     }
 
     // ---------------------------------------------------------------- keyboard
@@ -926,7 +1044,13 @@ Window {
     // (copy, scroll, zoom…) go to TerminalView
     Connections {
         target: Shortcuts
-        function onActivated(target, id) { if (target === window && !confirm.opened) window.runShortcut(id) }
+        function onActivated(target, id) {
+            if (target !== window || confirm.opened || layoutDialog.opened) return
+            if (!palette.opened) { window.runShortcut(id); return }
+            // The palette's own keys close it again; others do what they do once it's gone
+            if (id !== "palette") palette.chosen = () => window.runShortcut(id)
+            palette.close()
+        }
     }
     function runShortcut(id) {
         const pane = focusedSession
@@ -939,6 +1063,9 @@ Window {
         case "moveTabLeft": moveTab(-1); break
         case "moveTabRight": moveTab(1); break
         case "renameTab": tabStrip.startRename(currentTab); break
+        case "palette": openPalette(); break
+        case "openLayout": palette.show(layoutEntries(), "Open a layout"); break
+        case "saveLayout": saveLayout(); break
         case "settings": settingsPage.open ? settingsPage.hide() : settingsPage.show(); break
         case "splitRight": split("h"); break
         case "splitDown": split("v"); break
@@ -1055,8 +1182,9 @@ Window {
     // in its folder, with its old text above.
     function loadNode(node) {
         if (node.leaf !== undefined) {
-            const dir = Config.dirExists(node.leaf.dir) ? node.leaf.dir : homeDirectory
-            return { leaf: makeSession(dir, "", [], node.leaf.content || "") }
+            // Layouts write the home folder as ~, and may have a command to run
+            const dir = String(node.leaf.dir || "~").trim().replace(/^~(?=\/|$)/, homeDirectory)
+            return { leaf: makeSession(Config.dirExists(dir) ? dir : homeDirectory, "", [], node.leaf.content || "", node.leaf.command || "") }
         }
         return { id: nextSplitId++, dir: node.dir === "v" ? "v" : "h",
                  ratio: Math.max(0.12, Math.min(0.88, Number(node.ratio) || 0.5)),
@@ -1064,7 +1192,14 @@ Window {
     }
     function restore(data) {
         if (data.width > 200 && data.height > 150) { window.width = data.width; window.height = data.height }
-        for (const t of data.tabs || []) {
+        if (!addTabs(data.tabs || [])) return false
+        currentTab = tabs.get(Math.max(0, Math.min(tabs.count - 1, data.current || 0))).uid
+        changed()
+        return true
+    }
+    function addTabs(list) {
+        const before = tabs.count
+        for (const t of list) {
             if (!t.tree) continue
             const tabId = app.allocId()
             trees[tabId] = loadNode(t.tree)
@@ -1073,10 +1208,7 @@ Window {
             zoomedOf[tabId] = !!t.zoomed && order.length > 1
             tabs.append({ uid: tabId, customTitle: t.title || "" })
         }
-        if (tabs.count === 0) return false
-        currentTab = tabs.get(Math.max(0, Math.min(tabs.count - 1, data.current || 0))).uid
-        changed()
-        return true
+        return tabs.count > before
     }
 
     Component.onCompleted: {

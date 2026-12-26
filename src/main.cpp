@@ -78,6 +78,7 @@ struct Request
     QStringList command; // after -e
     bool newProcess = false;
     bool quick = false; // --quick: show or hide the drop-down quick terminal
+    QString layout; // --layout: a saved set of tabs and panes to open
     bool plain = true; // no folder or command given: a start that may restore the last session
 };
 
@@ -104,6 +105,10 @@ static Request readRequest(int argc, char *argv[])
             r.directory = QString::fromLocal8Bit(argv[++i]);
         else if (a.startsWith(QLatin1String("--working-directory=")))
             r.directory = a.mid(20);
+        else if (a == QLatin1String("--layout") && i + 1 < argc)
+            r.layout = QString::fromLocal8Bit(argv[++i]);
+        else if (a.startsWith(QLatin1String("--layout=")))
+            r.layout = a.mid(9);
         else
             continue;
         r.plain = false; // a folder was asked for
@@ -129,6 +134,8 @@ static void addOptions(QCommandLineParser &parser)
                                         QStringLiteral("Start in <dir>."), QStringLiteral("dir")));
     parser.addOption(QCommandLineOption(QStringLiteral("e"),
                                         QStringLiteral("Run <command...> instead of the shell.")));
+    parser.addOption(QCommandLineOption(QStringLiteral("layout"),
+                                        QStringLiteral("Open the saved layout <name>."), QStringLiteral("name")));
     parser.addOption(QCommandLineOption(QStringLiteral("quick"),
                                         QStringLiteral("Show or hide the drop-down quick terminal (bind this to a key).")));
     parser.addOption(QCommandLineOption(QStringLiteral("new-process"),
@@ -153,7 +160,7 @@ int main(int argc, char *argv[])
     // One process for all windows: if a Terminaali is running, it opens the window.
     const bool single = prefs.value(QStringLiteral("singleInstance"), true).toBool()
                         && !request.newProcess && qEnvironmentVariableIsEmpty("TERMINAALI_SNAPSHOT");
-    if (single && Instance::forward(request.directory, request.command, request.quick))
+    if (single && Instance::forward(request.directory, request.command, request.quick, request.layout))
         return 0;
 
     // See-through backgrounds (Settings → Background opacity) need an alpha channel
@@ -215,6 +222,7 @@ int main(int argc, char *argv[])
         {QStringLiteral("primary"), primary},
         {QStringLiteral("plainStart"), request.plain},
         {QStringLiteral("startQuick"), request.quick},
+        {QStringLiteral("startLayout"), request.layout},
     });
 
     // Logout, shutdown or `kill`: save the session, then go

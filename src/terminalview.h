@@ -28,6 +28,8 @@ struct KittyCommand;
 
 // One terminal: a program on a pseudo-terminal, libvterm keeping track of the
 // screen, and our own drawing of it.
+QString shellQuoted(const QString &text); // for any shell, if it needs to be (terminalview_paste.cpp)
+
 class TerminalView : public QQuickPaintedItem
 {
     Q_OBJECT
@@ -90,6 +92,9 @@ class TerminalView : public QQuickPaintedItem
 
     // Text from a saved session, shown before the shell starts (set once, at creation)
     Q_PROPERTY(QString restoredContent MEMBER m_restoredContent NOTIFY programChanged)
+
+    // A command to run once the shell is ready for it (set once, at creation)
+    Q_PROPERTY(QString startCommand MEMBER m_startCommand NOTIFY programChanged)
 
     // Hint mode (Ctrl+Shift+H): letters on every link, path and hash on screen
     Q_PROPERTY(bool hintMode READ hintMode NOTIFY hintModeChanged)
@@ -201,6 +206,8 @@ public:
     Q_INVOKABLE int commandAt(qreal y) const;      // the command whose prompt or output is at y, or -1
     Q_INVOKABLE int lastFinishedCommand() const;
     Q_INVOKABLE QString commandText(int index) const;
+    Q_INVOKABLE QString runningCommand(); // what's running now, as it was typed if that's known, or ""
+    Q_INVOKABLE bool runShortcut(const QString &id); // an action with Terminal scope
     Q_INVOKABLE QString commandOutput(int index) const;
     Q_INVOKABLE bool selectCommandOutput(int index); // also goes to the middle-click clipboard
 
@@ -260,7 +267,6 @@ signals:
 protected:
     void componentComplete() override;
     void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
-    bool runShortcut(const QString &id);
     void keyPressEvent(QKeyEvent *event) override;
     void keyReleaseEvent(QKeyEvent *e) override;
     void focusInEvent(QFocusEvent *event) override;
@@ -501,6 +507,8 @@ private:
         QString label;
     };
     QString m_restoredContent;
+    QString m_startCommand;
+    void runStartCommand();
     bool m_hintMode = false;
     std::vector<Hint> m_hints;
     QString m_hintTyped;

@@ -29,9 +29,14 @@ Popup {
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
-    T.Overlay.modal: Rectangle {
-        color: "#99000000"
-        Behavior on opacity { NumberAnimation { duration: Theme.fast } }
+    // The fade is on a child: a Behavior on the overlay's own opacity crashes Qt when the
+    // program ends while the dialog is open
+    T.Overlay.modal: Item {
+        Rectangle {
+            anchors.fill: parent
+            color: "#99000000"
+            NumberAnimation on opacity { from: 0; to: 1; duration: Theme.fast }
+        }
     }
     enter: Transition {
         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.fast }

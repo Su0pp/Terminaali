@@ -48,6 +48,8 @@ snapshot "a window" ""
 snapshot "the settings page" settings
 snapshot "the shortcuts page" shortcuts
 snapshot "the command history" history
+snapshot "the command palette" palette
+snapshot "saving a layout" layout
 snapshot "the quick terminal" "" --quick
 
 # What programs get back when they ask the terminal about itself
@@ -66,6 +68,16 @@ expect "cell size in pixels" '<ESC>[6;'
 expect "kitty keyboard" '<ESC>[?5u'
 expect "background colour" '<ESC>]11;rgb:'
 expect "kitty graphics" '<ESC>_Gi=31;OK<ESC>\'
+
+# A saved layout: its tabs and panes open and run their commands, also the ones out of sight
+mkdir -p "$XDG_CONFIG_HOME/terminaali"
+cat > "$XDG_CONFIG_HOME/terminaali/layouts.json" <<END
+{ "layouts": [{ "name": "Two tabs", "tabs": [
+  { "tree": { "leaf": { "dir": "~", "command": "echo one > '$tmp/one'" } } },
+  { "tree": { "leaf": { "dir": "~", "command": "echo two > '$tmp/two'" } } }] }] }
+END
+TERMINAALI_SNAPSHOT="$tmp/shot.png" TERMINAALI_SNAPSHOT_DELAY=5000 timeout 60 "$bin" --layout "two tabs" >"$tmp/log" 2>&1
+if [ -s "$tmp/one" ] && [ -s "$tmp/two" ] && clean; then pass "a saved layout"; else fail "a saved layout"; fi
 
 # One process for all windows: a second launch hands its command to the first
 "$bin" >"$tmp/log" 2>&1 &

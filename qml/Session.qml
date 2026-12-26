@@ -12,6 +12,7 @@ Item {
     property alias program: term.program
     property alias arguments: term.arguments
     property alias workingDirectory: term.workingDirectory
+    property alias startCommand: term.startCommand
     property alias restoredContent: term.restoredContent
     property bool shown: false    // its tab is the current one
     property bool focused: false  // the pane with the keyboard in its tab

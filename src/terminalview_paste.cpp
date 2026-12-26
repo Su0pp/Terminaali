@@ -25,11 +25,11 @@ static QString cleaned(QString text)
 }
 
 // Quoted for any shell, if it needs to be
-static QString shellQuoted(const QString &path)
+QString shellQuoted(const QString &path)
 {
     static const QRegularExpression plain(QStringLiteral(R"(^[\w@%+=:,./-]+$)"),
                                           QRegularExpression::UseUnicodePropertiesOption);
-    if (plain.match(path).hasMatch())
+    if (!path.isEmpty() && plain.match(path).hasMatch())
         return path;
     QString q = path;
     // Backslashes go outside the quotes: fish reads them inside too, bash doesn't

@@ -32,6 +32,7 @@ QtObject {
     property bool inlineImages: Config.value("inlineImages", true) // kitty graphics and sixel
     property string editorCommand: Config.value("editorCommand", "")       // "" = the first one installed
     property string pasteWarning: Config.value("pasteWarning", "run")      // "run" | "always" | "off"
+    property var paletteRecent: Config.value("paletteRecent", "").split(",").filter(s => s.length > 0) // used last, first
     // Startup
     property bool restoreSession: Config.value("restoreSession", true)     // bring back last time's windows
     property bool restoreContent: Config.value("restoreContent", true)     // ...with what was in each pane
@@ -72,6 +73,7 @@ QtObject {
     onInlineImagesChanged: Config.setValue("inlineImages", inlineImages)
     onEditorCommandChanged: Config.setValue("editorCommand", editorCommand)
     onPasteWarningChanged: Config.setValue("pasteWarning", pasteWarning)
+    onPaletteRecentChanged: Config.setValue("paletteRecent", paletteRecent.join(","))
     onRestoreSessionChanged: Config.setValue("restoreSession", restoreSession)
     onRestoreContentChanged: Config.setValue("restoreContent", restoreContent)
     onQuickHeightChanged: Config.setValue("quickHeight", quickHeight)
@@ -111,7 +113,7 @@ QtObject {
         scrollback = 10000; wheelLines = 5
         shell = ""; newTabDir = "current"; hideTabBar = false; singleInstance = true; shellIntegration = true
         inlineImages = true; stickyCommand = true; programsCopy = true; programsPaste = false
-        editorCommand = ""; pasteWarning = "run"
+        editorCommand = ""; pasteWarning = "run"; paletteRecent = []
         restoreSession = true; restoreContent = true
         quickHeight = 0.4; quickHideOnBlur = true; quickEscapeHides = true
         confirmClose = true; notifyDone = true; notifyAfter = 10; bellFlash = true

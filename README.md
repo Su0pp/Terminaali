@@ -75,6 +75,7 @@ selection, and Powerline and block characters that line up exactly.
 - Split panes right or down, nest them, resize them by dragging, and zoom one to fill the tab
 - Move panes by dragging (onto another pane, onto a tab, or into a new tab), or swap them from the keyboard
 - New tabs and panes open in the current folder
+- Saved layouts: a set of tabs and panes, each with a folder and a command, opened in one go
 
 **Windows**
 - One process for all windows: launching Terminaali again opens a window in the running one,
@@ -92,6 +93,7 @@ selection, and Powerline and block characters that line up exactly.
 - See-through background, for compositors that blur behind windows (such as Hyprland)
 
 **Look and settings**
+- A command palette to find any action, open tab or saved layout by typing
 - Every keyboard shortcut can be changed, removed or given more keys
 - Tokyo Night colours, or colours taken from your wallpaper that update live when it changes
 - A settings page for colours, opacity, font, size, line height, cursor, scrolling, shell, alerts and more
@@ -173,6 +175,7 @@ terminaali [options] [-e command [arguments...]]
 |---|---|
 | `-d`, `--working-directory DIR` | Start in DIR |
 | `-e COMMAND ...` | Run a command instead of the shell; everything after `-e` belongs to it |
+| `--layout NAME` | Open a saved layout in a new window |
 | `--quick` | Show or hide the drop-down quick terminal |
 | `--new-process` | Open in a process of its own instead of the running Terminaali |
 | `-h`, `--help` | Show help |
@@ -202,6 +205,7 @@ turned off in the settings.
 | Ctrl+Shift+L | Command history: Enter jumps to the command, Shift+Enter puts it at the prompt, Ctrl+Enter runs it again (with shell integration) |
 | Ctrl+Shift+G | Select the last command's output (with shell integration) |
 | Ctrl+Shift+Home / End | Scroll to the top or bottom |
+| Ctrl+Shift+P | Command palette: type to find an action, a tab or a layout, Enter to use it |
 | Ctrl+, | Settings |
 
 | Mouse | Action |
@@ -249,7 +253,7 @@ to rename them.
 
 The keys above are the defaults. **Settings → Keyboard → Edit shortcuts** lists them all:
 click one and press the new keys, or add a second set with **+**. A few actions have no keys
-to begin with, such as moving a pane to a new tab or clearing the scrollback. The ones you
+to begin with, such as moving a pane to a new tab, saving a layout or clearing the scrollback. The ones you
 change are kept in the settings file under `[shortcuts]`, for example
 `newTab=Ctrl+Shift+T; F2`, or `none` for no keys. Keys your compositor uses never reach
 Terminaali.
@@ -266,6 +270,7 @@ are saved in `~/.config/terminaali/terminaali.conf`.
 | Cursor | Block, bar or underline; blinking (programs like vim can still change it) |
 | Scrolling | Scrollback length, wheel speed |
 | Shell, tabs and windows | Shell command (empty means your login shell; arguments allowed, like `fish -l`); shell integration; when to ask before pasting; the editor for errors; hide the tab bar with one tab; one process for all windows; whether new tabs start in the current folder or at home |
+| Layouts | Save this window as a layout; open, edit or delete saved ones |
 | Startup | Bring back last time's windows, tabs and panes; with what was in each pane |
 | Quick terminal | Height; hide when you click elsewhere |
 | Alerts | Ask before closing running programs; notify when long commands finish, and after how long; flash on bell |
@@ -316,6 +321,23 @@ first. fish, and newer versions of bash and zsh, put pasted lines at the prompt 
 running them, so there it doesn't ask. The setting can also ask for anything with several
 lines or `sudo`, or never. Control characters in pasted text are always left out, as they
 could be used to make a shell run it anyway.
+
+### Layouts
+
+A layout opens a set of tabs and split panes in one go, each pane in its folder and with its
+command running: an editor, a build and a dev server for one project, say. Set the window up
+the way you want it, then pick **Save as a layout** in the command palette (Ctrl+Shift+P).
+What's running in each pane is filled in as its command, and you can change the folders and
+commands before saving. When a command ends, its pane goes back to the shell.
+
+Open one from the command palette (Shift+Enter opens it in a new window), from **Settings →
+Layouts**, or by name, which also works on a key in your compositor:
+
+```sh
+terminaali --layout "Web dev"
+```
+
+Layouts are kept in `~/.config/terminaali/layouts.json`, which can be edited by hand too.
 
 ### Quick terminal
 
@@ -445,6 +467,7 @@ qml/
   Main.qml           one window: tabs and panes, shortcuts
   Session.qml        one pane with its scrollbar, search bar and hints
   TabStrip.qml       the tab bar
+  CommandPalette.qml, Layouts.qml, LayoutDialog.qml
   SettingsPage.qml   settings, with Switch, Segmented and ValueSlider controls
   Theme.qml, Prefs.qml
 data/

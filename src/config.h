@@ -14,6 +14,7 @@ class Config : public QObject
     Q_PROPERTY(QString path READ path CONSTANT)
     Q_PROPERTY(QString qtVersion READ qtVersion CONSTANT)
     Q_PROPERTY(QString version READ version CONSTANT)
+    Q_PROPERTY(QString layoutsFile READ layoutsPath CONSTANT)
     Q_PROPERTY(QString sessionFile READ sessionPath CONSTANT)
 
 public:
@@ -35,6 +36,10 @@ public:
     Q_INVOKABLE QString loadSession() const;
     Q_INVOKABLE bool dirExists(const QString &path) const;
     QString sessionPath() const;
+    // Saved layouts (Layouts.qml) in ~/.config/terminaali/layouts.json
+    Q_INVOKABLE bool saveLayouts(const QString &json);
+    Q_INVOKABLE QString loadLayouts() const;
+    QString layoutsPath() const;
 
     QString path() const { return m_settings.fileName(); }
     QString qtVersion() const;

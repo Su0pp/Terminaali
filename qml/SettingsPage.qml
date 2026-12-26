@@ -8,6 +8,10 @@ Rectangle {
     id: page
     property bool open: false
     signal closed
+    signal saveLayout
+    signal openLayout(string name)
+    signal editLayout(string name)
+    signal deleteLayout(string name)
 
     function show() { open = true; forceActiveFocus() }
     function hide() { if (open) { open = false; closed() } }
@@ -90,6 +94,21 @@ Rectangle {
             width: childrenRect.width
             height: childrenRect.height
         }
+    }
+
+    // A small button in a row that has several
+    component RowButton: Rectangle {
+        id: rowButton
+        property string label
+        property color tint: Theme.blue
+        signal clicked
+        width: rowButtonText.implicitWidth + 28; height: 36
+        radius: rowButtonArea.pressed ? 10 : 18
+        color: rowButtonArea.containsMouse ? Theme.surfaceHigh : "transparent"
+        Behavior on radius { NumberAnimation { duration: Theme.fast } }
+        Behavior on color { ColorAnimation { duration: Theme.fast } }
+        Text { id: rowButtonText; anchors.centerIn: parent; text: rowButton.label; color: rowButton.tint; font { family: Theme.uiFont; pixelSize: 14; weight: Font.DemiBold } }
+        MouseArea { id: rowButtonArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: rowButton.clicked() }
     }
 
     // ---- header
@@ -416,6 +435,38 @@ Rectangle {
                         Behavior on radius { NumberAnimation { duration: Theme.fast } }
                         Text { id: editLabel; anchors.centerIn: parent; text: "Edit shortcuts"; color: Theme.crust; font { family: Theme.uiFont; pixelSize: 14; weight: Font.DemiBold } }
                         MouseArea { id: editArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: page.showShortcuts() }
+                    }
+                }
+            }
+
+            Group {
+                title: "Layouts"
+                Row_ {
+                    title: "Save this window as a layout"
+                    subtitle: "Its tabs, splits, folders and running commands, to open again in one go: from the command palette ("
+                              + (Shortcuts.labels.palette || "no keys set") + "), here, or with  terminaali --layout NAME"
+                    Rectangle {
+                        width: saveLabel.implicitWidth + 36; height: 40
+                        radius: saveArea.pressed ? 12 : 20
+                        color: saveArea.containsMouse ? Qt.lighter(Theme.blue, 1.08) : Theme.blue
+                        Behavior on radius { NumberAnimation { duration: Theme.fast } }
+                        Text { id: saveLabel; anchors.centerIn: parent; text: "Save layout"; color: Theme.crust; font { family: Theme.uiFont; pixelSize: 14; weight: Font.DemiBold } }
+                        MouseArea { id: saveArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: page.saveLayout() }
+                    }
+                }
+                Repeater {
+                    model: Layouts.list
+                    delegate: Row_ {
+                        id: layoutRow
+                        required property var modelData
+                        title: modelData.name
+                        subtitle: Layouts.describe(modelData)
+                        Row {
+                            spacing: 2
+                            RowButton { label: "Open"; onClicked: page.openLayout(layoutRow.modelData.name) }
+                            RowButton { label: "Edit"; onClicked: page.editLayout(layoutRow.modelData.name) }
+                            RowButton { label: "Delete"; tint: Theme.red; onClicked: page.deleteLayout(layoutRow.modelData.name) }
+                        }
                     }
                 }
             }

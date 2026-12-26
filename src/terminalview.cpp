@@ -81,7 +81,7 @@ TerminalView::TerminalView(QQuickItem *parent)
 {
     setFlag(ItemAcceptsInputMethod, false);
     setFlag(ItemIsFocusScope, false);
-    setActiveFocusOnTab(true);
+    setActiveFocusOnTab(false); // Tab on the settings page mustn't end up typing in here
     setAcceptedMouseButtons(Qt::AllButtons);
     setAcceptHoverEvents(true);
     setFlag(ItemAcceptsDrops, true);
@@ -238,6 +238,20 @@ void TerminalView::startIfReady()
     emit runningChanged();
     refreshProcessInfo();
     m_infoTimer.start();
+    if (!m_startCommand.isEmpty()) // without shell integration there's no telling when it's ready
+        QTimer::singleShot(1500, this, [this] {
+            if (!hasShellIntegration())
+                runStartCommand();
+        });
+}
+
+void TerminalView::runStartCommand()
+{
+    if (m_startCommand.isEmpty() || !running())
+        return;
+    const QString command = std::exchange(m_startCommand, QString());
+    if (!enterCommand(command, true).isEmpty())
+        sendText(command + QLatin1Char('\r')); // the shell gets to it when it's done
 }
 
 bool TerminalView::running() const { return m_pty && m_pty->isRunning(); }
@@ -1186,6 +1200,8 @@ void TerminalView::handleOsc(int command, const QByteArray &data)
     case 'B': // the prompt ends; what's typed next is the command
         if (!m_commands.empty() && m_commands.back().outputStart < 0)
             m_commands.back().inputStart = Pos{line, cur.col};
+        if (!m_startCommand.isEmpty()) // let the shell finish drawing its prompt first
+            QTimer::singleShot(50, this, &TerminalView::runStartCommand);
         break;
     case 'C': { // the command runs; output starts here
         if (m_commands.empty()) {
@@ -1269,6 +1285,26 @@ bool TerminalView::outputRange(int index, Pos &start, Pos &end) const
 QString TerminalView::commandText(int index) const
 {
     return index >= 0 && index < int(m_commands.size()) ? m_commands[size_t(index)].text : QString();
+}
+
+QString TerminalView::runningCommand()
+{
+    if (!liveBusy())
+        return QString();
+    if (!m_commands.empty() && m_commands.back().outputStart >= 0 && m_commands.back().exitCode == INT_MIN
+        && !m_commands.back().text.isEmpty())
+        return m_commands.back().text;
+    // Without shell integration: the program in front and its arguments
+    QFile file(QStringLiteral("/proc/%1/cmdline").arg(m_pty->foregroundProcessGroup()));
+    if (!file.open(QIODevice::ReadOnly))
+        return QString();
+    QStringList words;
+    QByteArray line = file.readAll();
+    if (line.endsWith('\0'))
+        line.chop(1);
+    for (const QByteArray &word : line.split('\0'))
+        words << shellQuoted(QString::fromLocal8Bit(word));
+    return words.join(QLatin1Char(' '));
 }
 
 QString TerminalView::commandOutput(int index) const

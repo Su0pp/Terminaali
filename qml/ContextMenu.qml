@@ -33,6 +33,7 @@ Popup {
     signal closePaneRequested
     signal searchRequested
     signal historyRequested
+    signal paletteRequested
     signal moveToNewTabRequested
     signal settingsRequested
     property int paneUid: -1
@@ -78,6 +79,7 @@ Popup {
             visible: menu.link.length > 0
             onTriggered: { menu.terminal.copyText(menu.link); menu.close() }
         }
+        MenuEntry { label: "Command palette"; shortcut: Shortcuts.labels.palette; onTriggered: { menu.close(); menu.paletteRequested() } }
         MenuEntry { label: "Settings"; shortcut: Shortcuts.labels.settings; onTriggered: { menu.close(); menu.settingsRequested() } }
         MenuEntry {
             label: "Clear scrollback"; shortcut: Shortcuts.labels.clearScrollback

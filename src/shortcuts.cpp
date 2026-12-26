@@ -71,6 +71,9 @@ Shortcuts::Shortcuts(Config *config, QObject *parent) : QObject(parent), m_confi
     add("moveTabLeft", "Move tab left", Window, {"Ctrl+Shift+PgUp"});
     add("moveTabRight", "Move tab right", Window, {"Ctrl+Shift+PgDown"});
     add("renameTab", "Rename tab", Window, {"Ctrl+Shift+R"});
+    add("palette", "Command palette", Window, {"Ctrl+Shift+P"});
+    add("openLayout", "Open a layout", Window, {});
+    add("saveLayout", "Save as a layout", Window, {});
     add("settings", "Settings", Window, {"Ctrl+,"});
 
     group = QStringLiteral("Panes");
@@ -131,6 +134,12 @@ Shortcuts::Action *Shortcuts::find(const QString &id)
 const Shortcuts::Action *Shortcuts::find(const QString &id) const
 {
     return const_cast<Shortcuts *>(this)->find(id);
+}
+
+bool Shortcuts::isForTerminal(const QString &id) const
+{
+    const Action *a = find(id);
+    return a && a->scope == Terminal;
 }
 
 void Shortcuts::load()

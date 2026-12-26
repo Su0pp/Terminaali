@@ -14,6 +14,7 @@ QtObject {
     property string homeDirectory: ""
     property bool primary: true     // owns the saved session (a --new-process one doesn't)
     property bool plainStart: true  // no folder or command was asked for: may restore
+    property string startLayout: ""  // terminaali --layout NAME
     property bool startQuick: false // started by terminaali --quick
 
     // Ids for tabs and panes, unique across every window (notifications point at them)
@@ -45,11 +46,19 @@ QtObject {
         return w
     }
 
+    function openLayout(name, directory) {
+        Layouts.reload()
+        const layout = Layouts.find(name)
+        const w = openWindow(directory, "", [], layout)
+        if (!layout) Qt.callLater(() => { if (w.focusedSession) w.focusedSession.say("There's no layout called “" + name + "”") })
+    }
+
     // The colour engine follows the setting (each window tells it which screen it's on)
     property Binding modeBinding: Binding { target: ColorScheme; property: "mode"; value: Prefs.colors }
 
     property Connections instance: Connections {
         target: Instance
+        function onLayoutRequested(name, directory) { app.openLayout(name, directory) }
         function onWindowRequested(directory, program, args) { app.openWindow(directory, program, args) }
     }
 
@@ -136,6 +145,10 @@ QtObject {
     Component.onCompleted: {
         if (startQuick) {
             toggleQuick(startDirectory)
+            return
+        }
+        if (startLayout.length > 0) {
+            openLayout(startLayout, startDirectory)
             return
         }
         if (primary && plainStart && Prefs.restoreSession && restoreSession())
