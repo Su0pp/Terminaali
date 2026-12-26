@@ -1,4 +1,5 @@
 #include "config.h"
+#include "opener.h"
 #include "ptyprocess.h"
 
 #include <QCoreApplication>
@@ -96,3 +97,8 @@ bool Config::dirExists(const QString &path) const
 QString Config::userShell() const { return Pty::userShell(); }
 QString Config::qtVersion() const { return QString::fromLatin1(qVersion()); }
 QString Config::version() const { return QCoreApplication::applicationVersion(); }
+
+QString Config::defaultEditor() const
+{
+    return opener::defaultEditor();
+}

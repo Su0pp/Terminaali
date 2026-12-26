@@ -326,7 +326,7 @@ void TerminalView::relayout(std::vector<SbLine> &&screen, VTermPos cursor, int r
     m_handOver.clear();
     m_resizing = false;
     vterm_state_get_cursorpos(m_state, &m_cursor);
-    m_searchStale = true;
+    searchOutdated();
     m_screenTouched = true;
     emit scrollChanged();
 }

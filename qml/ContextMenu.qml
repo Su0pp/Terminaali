@@ -69,12 +69,12 @@ Popup {
         MenuEntry { label: "Pick with hints"; shortcut: Shortcuts.labels.hints; onTriggered: { menu.close(); menu.terminal.forceActiveFocus(); menu.terminal.startHints() } }
         Item { width: parent.width; height: 9; Rectangle { anchors.centerIn: parent; width: parent.width - 16; height: 1; color: Theme.surfaceHigh } }
         MenuEntry {
-            label: "Open link"
+            label: menu.link.startsWith("/") ? "Open file" : "Open link"
             visible: menu.link.length > 0
             onTriggered: { menu.terminal.openLink(menu.link); menu.close() }
         }
         MenuEntry {
-            label: "Copy link"
+            label: menu.link.startsWith("/") ? "Copy path" : "Copy link"
             visible: menu.link.length > 0
             onTriggered: { menu.terminal.copyText(menu.link); menu.close() }
         }

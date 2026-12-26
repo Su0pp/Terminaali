@@ -27,6 +27,9 @@ Item {
     signal commandFinished(string name, real seconds, int exitCode)
     signal dragMoved(real x, real y) // window coordinates
     signal dragEnded
+    // Text the shell might run straight away: paste it with term.sendPaste() if that's fine
+    signal pasteQuestion(string text, bool runs, bool root)
+    property bool acceptDrops: true
     property bool canDrag: false     // set by Main: there's somewhere to move it
     property bool lifted: false      // being dragged right now
 
@@ -119,6 +122,10 @@ Item {
         onFinished: session.closeRequested()
         shellIntegration: Prefs.shellIntegration
         images: Prefs.inlineImages
+        editorCommand: Prefs.editorCommand
+        pasteWarning: Prefs.pasteWarning
+        onPasteQuestion: (text, runs, root) => session.pasteQuestion(text, runs, root)
+        acceptDrops: session.acceptDrops
         clipboardWrite: Prefs.programsCopy
         clipboardRead: Prefs.programsPaste
         escapeHides: !!(Window.window && Window.window.quick) && Prefs.quickEscapeHides
@@ -157,6 +164,33 @@ Item {
         border.color: Theme.withAlpha(Theme.blue, 0.55)
         opacity: !session.single && session.focused ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: Theme.medium } }
+    }
+
+    // Something from another app is being dragged over the pane
+    Rectangle {
+        anchors.fill: parent
+        radius: session.cardRadius
+        color: Theme.withAlpha(Theme.blue, 0.1)
+        border.width: 2
+        border.color: Theme.blue
+        opacity: term.dropHover ? 1 : 0
+        visible: opacity > 0
+        z: 6
+        Behavior on opacity { NumberAnimation { duration: Theme.fast } }
+        Rectangle {
+            anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 14 }
+            height: 34
+            width: dropText.implicitWidth + 32
+            radius: 17
+            color: Theme.surfaceHigh
+            Text {
+                id: dropText
+                anchors.centerIn: parent
+                text: "Drop to paste"
+                color: Theme.text
+                font { family: Theme.uiFont; pixelSize: 12 }
+            }
+        }
     }
 
     // Shell integration: a mark beside each command's prompt, coloured by how it went.
@@ -301,7 +335,7 @@ Item {
     SearchBar {
         id: searchBar
         term: term
-        width: Math.min(372, session.width - 24)
+        width: Math.min(404, session.width - 24)
         anchors { right: parent.right; top: parent.top; rightMargin: 12; topMargin: 10 }
         z: 5
         onClosed: if (session.focused) term.forceActiveFocus()
@@ -316,7 +350,7 @@ Item {
         readonly property real total: term.scrollbackSize + term.rows
         readonly property real thumbH: Math.max(36, height * term.rows / total)
         readonly property real fromTop: term.scrollbackSize - term.scrollPosition
-        property bool shown: hideTimer.running || barArea.containsMouse || barArea.pressed
+        property bool shown: searchBar.open || hideTimer.running || barArea.containsMouse || barArea.pressed
 
         function poke() { if (term.scrollPosition > 0 || hideTimer.running) hideTimer.restart() }
         Timer { id: hideTimer; interval: 1100 }
@@ -332,6 +366,27 @@ Item {
             opacity: scrollbar.shown ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: Theme.medium } }
             Behavior on width { NumberAnimation { duration: Theme.fast } }
+        }
+        // Where the search matches are, the current one standing out
+        Repeater {
+            model: searchBar.open ? term.searchMarks : []
+            delegate: Rectangle {
+                required property real modelData
+                anchors.right: parent.right
+                y: modelData * scrollbar.height
+                width: 8; height: 2
+                radius: 1
+                color: Theme.yellow
+                opacity: 0.75
+            }
+        }
+        Rectangle {
+            visible: searchBar.open && term.searchMark >= 0
+            anchors.right: parent.right
+            y: term.searchMark * scrollbar.height - 1
+            width: 12; height: 4
+            radius: 2
+            color: Theme.orange
         }
         MouseArea {
             id: barArea

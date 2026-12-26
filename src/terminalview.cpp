@@ -1,4 +1,5 @@
 #include "terminalview.h"
+#include "opener.h"
 #include "graphics.h"
 #include "keyencoder.h"
 #include "shortcuts.h"
@@ -7,6 +8,7 @@
 #include <QClipboard>
 #include <QDateTime>
 #include <QDesktopServices>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QDir>
@@ -82,6 +84,10 @@ TerminalView::TerminalView(QQuickItem *parent)
     setActiveFocusOnTab(true);
     setAcceptedMouseButtons(Qt::AllButtons);
     setAcceptHoverEvents(true);
+    setFlag(ItemAcceptsDrops, true);
+    m_searchTimer.setSingleShot(true);
+    m_searchTimer.setInterval(300);
+    connect(&m_searchTimer, &QTimer::timeout, this, &TerminalView::refreshSearch);
     setCursor(Qt::IBeamCursor);
     setFillColor(Qt::transparent);
     setOpaquePainting(false);
@@ -542,8 +548,7 @@ int TerminalView::cbDamage(VTermRect, void *user)
 {
     auto *self = static_cast<TerminalView *>(user);
     self->m_screenTouched = true;
-    if (!self->m_searchText.isEmpty())
-        self->m_searchStale = true;
+    self->searchOutdated();
     self->scheduleRepaint();
     return 1;
 }
@@ -708,6 +713,7 @@ bool TerminalView::lineContinues(int virt) const
 QString TerminalView::lineText(int virt, std::vector<int> *colOfChar) const
 {
     QString text;
+    text.reserve(m_cols);
     VTermScreenCell c;
     for (int col = 0; col < m_cols; ++col) {
         readCell(virt, col, c);
@@ -716,6 +722,8 @@ QString TerminalView::lineText(int virt, std::vector<int> *colOfChar) const
         const int before = int(text.size());
         if (c.chars[0] == 0 || c.chars[0] == graphics::kPlaceholder) {
             text += QLatin1Char(' ');
+        } else if (c.chars[0] < 0xd800 && c.chars[1] == 0) {
+            text += QChar(ushort(c.chars[0]));
         } else {
             int n = 0;
             while (n < VTERM_MAX_CHARS_PER_CELL && c.chars[n])
@@ -892,29 +900,68 @@ QString TerminalView::saveContent(int maxLines) const
 
 // ---------------------------------------------------------------- links and hints
 
-void TerminalView::openLink(const QString &url)
+// A file (its full path, perhaps with a line: /src/main.cpp:42:7) or a web address
+void TerminalView::openLink(const QString &target)
 {
-    if (url.startsWith(QLatin1String("www.")))
-        QDesktopServices::openUrl(QUrl(QStringLiteral("https://") + url));
-    else if (url.startsWith(QLatin1Char('/')))
-        QDesktopServices::openUrl(QUrl::fromLocalFile(url));
-    else
-        QDesktopServices::openUrl(QUrl(url));
+    QUrl url(target);
+    if (target.startsWith(QLatin1String("www."))) {
+        url = QUrl(QStringLiteral("https://") + target);
+    } else if (target.startsWith(QLatin1Char('/')) || url.isLocalFile()) {
+        opener::Place place;
+        if (url.isLocalFile()) {
+            place.path = url.toLocalFile();
+            place.line = url.fragment().toInt(); // file://…#42, as ripgrep can print them
+        } else {
+            place = opener::parse(target);
+        }
+        const QString name = QFileInfo(place.path).fileName();
+        if (place.line > 0 && !QFileInfo(place.path).isDir()) {
+            const QString editor = opener::openAt(place, m_editorCommand);
+            if (!editor.isEmpty()) {
+                emit hintUsed(QStringLiteral("Opening %1 at line %2 in %3").arg(name).arg(place.line).arg(editor));
+                return;
+            }
+            if (!m_editorCommand.trimmed().isEmpty()) {
+                emit hintUsed(QStringLiteral("Couldn't start %1").arg(m_editorCommand.trimmed()));
+                return;
+            }
+        }
+        url = QUrl::fromLocalFile(place.path);
+        emit hintUsed(QStringLiteral("Opening ") + (name.isEmpty() ? place.path : name));
+    }
+    QDesktopServices::openUrl(url);
 }
 
+// Paths, with the line number compilers and others put after them
+static const QRegularExpression &pathPattern()
+{
+    static const QRegularExpression re(
+        QStringLiteral(R"((?:~|\.{1,2})?/?[\w.@%+~-]*[/.][\w.@%+~/-]*\w)") + QLatin1String(opener::kLineSuffix)
+            + QLatin1Char('?'),
+        QRegularExpression::UseUnicodePropertiesOption);
+    return re;
+}
+
+// The existing file a path on screen means: its full path, with the line as :42 or :42:7
 QString TerminalView::resolvePath(const QString &text) const
 {
-    QString p = text;
-    // file.cpp:42 or file.cpp:42:7, as compilers print them
-    static const QRegularExpression lineSuffix(QStringLiteral(R"(:\d+(:\d+)?:?$)"));
-    p.remove(lineSuffix);
-    if (p.startsWith(QLatin1String("~/")))
-        p = QDir::homePath() + p.mid(1);
-    if (p.isEmpty())
-        return QString();
     const QString dir = !m_oscCwd.isEmpty() ? m_oscCwd : m_cwd;
-    const QFileInfo info(QFileInfo(p).isAbsolute() || dir.isEmpty() ? p : QDir(dir).absoluteFilePath(p));
-    return info.exists() ? info.absoluteFilePath() : QString();
+    auto find = [&dir](QString p) {
+        if (p.startsWith(QLatin1String("~/")))
+            p = QDir::homePath() + p.mid(1);
+        if (p.isEmpty())
+            return QString();
+        const QFileInfo info(QFileInfo(p).isAbsolute() || dir.isEmpty() ? p : QDir(dir).absoluteFilePath(p));
+        return info.exists() ? info.absoluteFilePath() : QString();
+    };
+    const opener::Place place = opener::parse(text);
+    QString found = find(place.path);
+    if (!found.isEmpty() && place.line > 0) {
+        found += QLatin1Char(':') + QString::number(place.line);
+        if (place.column > 0)
+            found += QLatin1Char(':') + QString::number(place.column);
+    }
+    return found;
 }
 
 void TerminalView::findHints()
@@ -945,8 +992,6 @@ void TerminalView::findHints()
     // Then what can be read off the screen, a logical (unwrapped) line at a time
     static const QRegularExpression urlRe(
         QStringLiteral(R"((?:https?|ftp|file)://[^\s<>"'`]+|www\.[a-zA-Z0-9-]+\.[^\s<>"'`]+)"));
-    static const QRegularExpression pathRe(
-        QStringLiteral(R"((?:~|\.{1,2})?/?[\w.@%+~-]*[/.][\w.@%+~/-]*\w(?::\d+(?::\d+)?)?)"));
     static const QRegularExpression hashRe(QStringLiteral(R"(\b[0-9a-f]{7,40}\b)"));
 
     for (int v = first; v <= last;) {
@@ -976,7 +1021,7 @@ void TerminalView::findHints()
                 --e;
             add(s, e, HintUrl, text.mid(s, e - s));
         }
-        for (auto it = pathRe.globalMatch(text); it.hasNext();) {
+        for (auto it = pathPattern().globalMatch(text); it.hasNext();) {
             const auto m = it.next();
             const QString target = resolvePath(m.captured());
             if (!target.isEmpty())
@@ -1038,8 +1083,9 @@ void TerminalView::useHint(int index, bool copy)
         QGuiApplication::clipboard()->setText(h.kind == HintPath ? h.text : h.target, QClipboard::Clipboard);
         emit hintUsed(QStringLiteral("Copied ") + (h.kind == HintPath ? h.text : h.target));
     } else {
-        openLink(h.target);
-        emit hintUsed(QStringLiteral("Opening ") + h.text);
+        if (h.kind != HintPath)
+            emit hintUsed(QStringLiteral("Opening ") + h.text);
+        openLink(h.target); // says itself what it does with a file
     }
 }
 
@@ -1436,11 +1482,7 @@ QString TerminalView::enterCommand(const QString &text, bool run)
             clean += ch == QLatin1Char('\n') ? QLatin1Char('\r') : ch;
     // Pasted in brackets a line break is only text; without them it runs what's before it
     QByteArray start, end;
-    m_captured = &start;
-    vterm_keyboard_start_paste(m_vt);
-    m_captured = &end;
-    vterm_keyboard_end_paste(m_vt);
-    m_captured = nullptr;
+    pasteBrackets(start, end);
     if (start.isEmpty() && !run && clean.contains(QLatin1Char('\r')))
         return QStringLiteral("This shell can't take several lines without running them");
     snapToBottom();
@@ -1458,29 +1500,72 @@ void TerminalView::findMatches()
 {
     m_matches.clear();
     m_searchStale = false;
+    m_searchCut = false;
+    m_searchValid = true;
     if (m_searchText.isEmpty())
         return;
     const Qt::CaseSensitivity cs = m_searchCase ? Qt::CaseSensitive : Qt::CaseInsensitive;
+    QRegularExpression re;
+    if (m_searchRegex) {
+        re = QRegularExpression(m_searchText, (m_searchCase ? QRegularExpression::NoPatternOption
+                                                            : QRegularExpression::CaseInsensitiveOption)
+                                                  | QRegularExpression::UseUnicodePropertiesOption);
+        m_searchValid = re.isValid();
+        if (!m_searchValid)
+            return;
+    }
+    QElapsedTimer took;
+    took.start();
     const int total = totalLines();
-    for (int v = 0; v < total; ++v) {
-        std::vector<int> cols;
-        const QString text = lineText(v, &cols);
-        qsizetype from = 0;
-        while ((from = text.indexOf(m_searchText, from, cs)) >= 0) {
-            const qsizetype end = from + m_searchText.size();
-            Match m;
-            m.start = Pos{toAbs(v), cols[size_t(from)]};
-            m.length = cols[size_t(end - 1)] + 1 - m.start.col;
+    std::vector<int> cols;     // the column of each character of text
+    std::vector<int> rowStart; // where each row begins in text
+    for (int v = 0; v < total;) {
+        // A line as it was printed, however many rows it wraps over
+        cols.clear();
+        rowStart.clear();
+        QString text;
+        int end = v;
+        do {
+            rowStart.push_back(int(text.size()));
+            text += lineText(end, &cols);
+            ++end;
+        } while (end < total && lineContinues(end));
+        while (text.endsWith(QLatin1Char(' ')))
+            text.chop(1); // the empty rest of the row
+
+        auto add = [&](qsizetype from, qsizetype to) {
+            auto place = [&](qsizetype i) {
+                const int row = int(std::upper_bound(rowStart.begin(), rowStart.end(), int(i)) - rowStart.begin()) - 1;
+                return Pos{toAbs(v + row), cols[size_t(i)]};
+            };
+            Match m{place(from), place(to - 1)};
+            ++m.end.col;
             m_matches.push_back(m);
-            from = end;
+        };
+        if (m_searchRegex) {
+            for (auto it = re.globalMatch(text); it.hasNext();) {
+                const auto m = it.next();
+                if (m.capturedLength() > 0)
+                    add(m.capturedStart(), m.capturedEnd());
+            }
+        } else {
+            for (qsizetype from = 0; (from = text.indexOf(m_searchText, from, cs)) >= 0; from += m_searchText.size())
+                add(from, from + m_searchText.size());
+        }
+        v = end;
+        // Some patterns take forever; don't hang on them
+        if (took.elapsed() > 700) {
+            m_searchCut = v < total;
+            break;
         }
     }
 }
 
-void TerminalView::search(const QString &text, bool caseSensitive)
+void TerminalView::search(const QString &text, bool caseSensitive, bool regex)
 {
     m_searchText = text;
     m_searchCase = caseSensitive;
+    m_searchRegex = regex;
     findMatches();
     m_current = -1;
     if (!m_matches.empty()) {
@@ -1491,33 +1576,65 @@ void TerminalView::search(const QString &text, bool caseSensitive)
             --m_current;
         revealMatch();
     }
+    searchDone();
+}
+
+// The screen changed since the search
+void TerminalView::searchOutdated()
+{
+    if (m_searchText.isEmpty())
+        return;
+    m_searchStale = true;
+    if (!m_searchTimer.isActive())
+        m_searchTimer.start();
+}
+
+// Find again, staying at the current match (or the last one before where it was)
+void TerminalView::refreshSearch()
+{
+    if (!m_searchStale || m_searchText.isEmpty())
+        return;
+    const Pos old = m_current >= 0 && m_current < int(m_matches.size()) ? m_matches[size_t(m_current)].start
+                                                                        : Pos{toAbs(totalLines()), 0};
+    findMatches();
+    const auto after = std::upper_bound(m_matches.begin(), m_matches.end(), old,
+                                        [](const Pos &p, const Match &m) { return p < m.start; });
+    m_current = m_matches.empty() ? -1 : qMax(0, int(after - m_matches.begin()) - 1);
+    searchDone();
+}
+
+void TerminalView::searchDone()
+{
+    // Marks for the scrollbar: no more than can be told apart, however many matches there are
+    m_searchMarks.clear();
+    constexpr int kSlots = 240;
+    const qreal total = qMax(1, totalLines());
+    int last = -1;
+    for (const Match &m : m_matches) {
+        const int slot = int(toVirt(m.start.line) / total * kSlots);
+        if (slot != last)
+            m_searchMarks.append(qreal(slot) / kSlots);
+        last = slot;
+    }
     requestPaint();
     emit searchChanged();
+}
+
+qreal TerminalView::searchMark() const
+{
+    return m_current < 0 ? -1 : toVirt(m_matches[size_t(m_current)].start.line) / qreal(qMax(1, totalLines()));
 }
 
 void TerminalView::searchStep(int direction)
 {
     if (m_searchText.isEmpty())
         return;
-    if (m_searchStale) {
-        // New output since the search: find again, staying near the current match
-        const Pos old = m_current >= 0 ? m_matches[size_t(m_current)].start : Pos{toAbs(totalLines()), 0};
-        findMatches();
-        m_current = -1;
-        for (int i = 0; i < int(m_matches.size()); ++i)
-            if (m_matches[size_t(i)].start <= old)
-                m_current = i;
-        if (m_current < 0 && !m_matches.empty())
-            m_current = direction > 0 ? int(m_matches.size()) : -1;
-    }
+    refreshSearch(); // if there's new output
     if (m_matches.empty()) {
         m_current = -1;
     } else {
         const int n = int(m_matches.size());
-        if (m_current < 0)
-            m_current = direction > 0 ? n - 1 : 0;
-        else
-            m_current = ((direction > 0 ? m_current - 1 : m_current + 1) % n + n) % n;
+        m_current = ((direction > 0 ? m_current - 1 : m_current + 1) % n + n) % n;
         revealMatch();
     }
     requestPaint();
@@ -1540,7 +1657,9 @@ void TerminalView::revealMatch()
 void TerminalView::clearSearch()
 {
     m_searchText.clear();
+    m_searchTimer.stop();
     m_matches.clear();
+    m_searchMarks.clear();
     m_current = -1;
     requestPaint();
     emit searchChanged();
@@ -1706,7 +1825,7 @@ void TerminalView::copyText(const QString &text)
 
 // ---------------------------------------------------------------- links
 
-void TerminalView::updateLink(const QPointF &p)
+void TerminalView::updateLink(const QPointF &p, bool ctrl)
 {
     Link link;
     if (p.x() >= 0 && p.y() >= 0 && p.x() < width() && p.y() < height()) {
@@ -1773,6 +1892,22 @@ void TerminalView::updateLink(const QPointF &p)
             link.start = Pos{toAbs(where[size_t(s)].first), where[size_t(s)].second};
             link.end = Pos{toAbs(where[size_t(e - 1)].first), where[size_t(e - 1)].second + 1};
             break;
+        }
+        // A file: always when it names a line, otherwise only while Ctrl is held, as nearly
+        // everything ls prints is one
+        if (link.url.isEmpty() && hovered >= 0 && !text[hovered].isSpace()) {
+            for (auto paths = pathPattern().globalMatch(text); paths.hasNext();) {
+                const auto m = paths.next();
+                const int s = int(m.capturedStart()), e = int(m.capturedEnd());
+                if (hovered < s || hovered >= e)
+                    continue;
+                if (!ctrl && opener::parse(m.captured()).line == 0)
+                    break;
+                link.url = resolvePath(m.captured());
+                link.start = Pos{toAbs(where[size_t(s)].first), where[size_t(s)].second};
+                link.end = Pos{toAbs(where[size_t(e - 1)].first), where[size_t(e - 1)].second + 1};
+                break;
+            }
         }
     }
     if (link.url == m_link.url && link.start == m_link.start)
@@ -1895,6 +2030,10 @@ void TerminalView::keyPressEvent(QKeyEvent *e)
     if (key == Qt::Key_Shift || key == Qt::Key_Control || key == Qt::Key_Alt || key == Qt::Key_Meta
         || key == Qt::Key_Super_L || key == Qt::Key_Super_R || key == Qt::Key_AltGr
         || key == Qt::Key_CapsLock || key == Qt::Key_NumLock) {
+        if (key == Qt::Key_Control)
+            m_ctrlHeld = true;
+        if (key == Qt::Key_Control && m_hovered)
+            updateLink(m_lastMouse, true); // file names become links while it's held
         QQuickPaintedItem::keyPressEvent(e);
         return;
     }
@@ -2060,7 +2199,7 @@ void TerminalView::mousePressEvent(QMouseEvent *e)
 
     // Ctrl+click opens the link under the mouse
     if (e->button() == Qt::LeftButton && (e->modifiers() & Qt::ControlModifier)) {
-        updateLink(p);
+        updateLink(p, true);
         if (!m_link.url.isEmpty()) {
             openLink(m_link.url);
             e->accept();
@@ -2218,17 +2357,22 @@ void TerminalView::mouseMoveEvent(QMouseEvent *e)
 
 void TerminalView::hoverMoveEvent(QHoverEvent *e)
 {
+    // Qt repeats the last hover after a frame, with the modifiers from before the last key
+    if (!m_hovered || e->position() != m_lastMouse)
+        m_ctrlHeld = e->modifiers() & Qt::ControlModifier;
     m_lastMouse = e->position();
+    m_hovered = true;
     if (m_mouseMode == VTERM_PROP_MOUSE_MOVE) {
         const VTermPos pos = cellAt(e->position());
         vterm_mouse_move(m_vt, pos.row, pos.col, modifiers(e->modifiers()));
     }
-    updateLink(e->position());
+    updateLink(e->position(), m_ctrlHeld);
     QQuickPaintedItem::hoverMoveEvent(e);
 }
 
 void TerminalView::hoverLeaveEvent(QHoverEvent *e)
 {
+    m_hovered = false;
     updateLink(QPointF(-1, -1));
     QQuickPaintedItem::hoverLeaveEvent(e);
 }
@@ -2287,39 +2431,8 @@ void TerminalView::wheelEvent(QWheelEvent *e)
     }
     if (m_selecting)
         updateSelection(posAt(m_lastMouse, m_selMode == SelChars));
-    updateLink(e->position());
+    updateLink(e->position(), e->modifiers() & Qt::ControlModifier);
     e->accept();
-}
-
-void TerminalView::paste()
-{
-    QString text = QGuiApplication::clipboard()->text();
-    if (text.isEmpty() || !m_pty)
-        return;
-    snapToBottom();
-    text.replace(QLatin1String("\r\n"), QLatin1String("\r"));
-    text.replace(QLatin1Char('\n'), QLatin1Char('\r'));
-    const QByteArray bytes = text.toUtf8();
-    vterm_keyboard_start_paste(m_vt); // bracketed paste, if the program asked for it
-    m_pty->write(bytes.constData(), size_t(bytes.size()));
-    vterm_keyboard_end_paste(m_vt);
-}
-
-void TerminalView::pasteSelection()
-{
-    QClipboard *cb = QGuiApplication::clipboard();
-    if (!cb->supportsSelection())
-        return;
-    QString text = cb->text(QClipboard::Selection);
-    if (text.isEmpty() || !m_pty)
-        return;
-    snapToBottom();
-    text.replace(QLatin1String("\r\n"), QLatin1String("\r"));
-    text.replace(QLatin1Char('\n'), QLatin1Char('\r'));
-    const QByteArray bytes = text.toUtf8();
-    vterm_keyboard_start_paste(m_vt);
-    m_pty->write(bytes.constData(), size_t(bytes.size()));
-    vterm_keyboard_end_paste(m_vt);
 }
 
 void TerminalView::sendText(const QString &text)
@@ -2549,18 +2662,20 @@ void TerminalView::paint(QPainter *p)
 
         // Search matches; the current one is solid, with dark text on it
         if (!m_matches.empty()) {
-            auto it = std::lower_bound(m_matches.begin(), m_matches.end(), Pos{abs, 0},
-                                       [](const Match &m, const Pos &p) { return m.start < p; });
-            for (; it != m_matches.end() && it->start.line == abs; ++it) {
+            // From the first one that ends on this row or later: a match can wrap over rows
+            auto it = std::partition_point(m_matches.begin(), m_matches.end(),
+                                           [abs](const Match &m) { return m.end.line < abs; });
+            for (; it != m_matches.end() && it->start.line <= abs; ++it) {
                 const bool cur = (it - m_matches.begin()) == m_current;
+                const int c0 = it->start.line == abs ? it->start.col : 0;
+                const int c1 = qMin(m_cols, it->end.line == abs ? it->end.col : m_cols);
                 p->setRenderHint(QPainter::Antialiasing, true);
                 p->setPen(Qt::NoPen);
                 p->setBrush(cur ? m_currentMatchColor : m_matchColor);
-                p->drawRoundedRect(QRectF(it->start.col * m_cellW, y, it->length * m_cellW, m_cellH),
-                                   selRadius, selRadius);
+                p->drawRoundedRect(QRectF(c0 * m_cellW, y, (c1 - c0) * m_cellW, m_cellH), selRadius, selRadius);
                 p->setRenderHint(QPainter::Antialiasing, false);
                 if (cur)
-                    for (int c = it->start.col; c < qMin(m_cols, it->start.col + it->length); ++c)
+                    for (int c = c0; c < c1; ++c)
                         line[size_t(c)].fg = bgDefault;
             }
         }

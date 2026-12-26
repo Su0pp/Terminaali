@@ -254,6 +254,20 @@ Window {
                          "Close tabs", doIt)
     }
 
+    function askToPaste(uid, text, runs, root) {
+        const shown = text.replace(/\n+$/, "")
+        const lines = shown.split("\n").length
+        const what = lines > 1 ? lines + " lines" : "this"
+        let why = !runs ? "They wait until you press Enter."
+                : lines > 1 ? "Each line runs straight away, as if you'd pressed Enter after it."
+                : "It ends with a line break, so it runs straight away."
+        if (!runs && lines === 1) why = "It waits until you press Enter."
+        if (root) why += " It asks for administrator rights, so it can change anything on the system."
+        confirm.ask("Paste " + what + "?", why, "Paste", () => {
+            if (sessions[uid]) sessions[uid].term.sendPaste(text)
+        }, shown.length > 2000 ? shown.substring(0, 2000) + "…" : shown)
+    }
+
     // Close this window for good (its shells are hung up as it goes)
     function closeWindow() {
         quitting = true
@@ -752,6 +766,8 @@ Window {
             onCommandFinished: (name, seconds, exitCode) => window.commandFinished(s, name, seconds, exitCode)
             onDragMoved: (x, y) => window.paneDragMoved(s.uid, x, y)
             onDragEnded: window.paneDragEnded(s.uid)
+            acceptDrops: !settingsPage.open && !confirm.opened
+            onPasteQuestion: (text, runs, root) => window.askToPaste(s.uid, text, runs, root)
             lifted: window.draggingPane === s.uid
             onHasBellChanged: window.version++
             onHasActivityChanged: window.version++

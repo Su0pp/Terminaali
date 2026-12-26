@@ -239,6 +239,10 @@ void TerminalView::keyReleaseEvent(QKeyEvent *e)
         e->accept();
         return;
     }
+    if (e->key() == Qt::Key_Control)
+        m_ctrlHeld = false;
+    if (e->key() == Qt::Key_Control && m_hovered)
+        updateLink(m_lastMouse);
     if ((keyFlags() & keys::ReportEvents) && sendKittyKey(e, true)) {
         e->accept();
         return;

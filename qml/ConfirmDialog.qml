@@ -9,19 +9,21 @@ Popup {
     property string heading
     property string message
     property string confirmText: "Close"
+    property string preview: "" // text to look at first, such as what's about to be pasted
     property var onConfirm: null
 
-    function ask(h, m, confirm, action) {
+    function ask(h, m, confirm, action, look) {
         heading = h
         message = m
         confirmText = confirm
         onConfirm = action
+        preview = look || ""
         open()
     }
 
     parent: T.Overlay.overlay
     anchors.centerIn: parent
-    width: Math.min(400, parent ? parent.width - 40 : 400)
+    width: Math.min(preview.length > 0 ? 520 : 400, parent ? parent.width - 40 : 400)
     padding: 24
     modal: true
     focus: true
@@ -74,6 +76,24 @@ Popup {
             wrapMode: Text.Wrap
             lineHeight: 1.15
             font { family: Theme.uiFont; pixelSize: 14 }
+        }
+        Rectangle {
+            width: parent.width
+            height: previewText.height + 24
+            visible: dialog.preview.length > 0
+            radius: 14
+            color: Theme.base
+            Text {
+                id: previewText
+                anchors { left: parent.left; right: parent.right; top: parent.top; margins: 12; leftMargin: 16; rightMargin: 16 }
+                text: dialog.preview
+                textFormat: Text.PlainText
+                color: Theme.text
+                wrapMode: Text.WrapAnywhere
+                maximumLineCount: 8
+                elide: Text.ElideRight
+                font { family: Prefs.termFontName; pixelSize: 13 }
+            }
         }
         Row {
             anchors.right: parent.right

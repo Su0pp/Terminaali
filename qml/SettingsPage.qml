@@ -343,6 +343,46 @@ Rectangle {
                     Switch { checked: Prefs.programsPaste; onToggled: Prefs.programsPaste = !Prefs.programsPaste }
                 }
                 Row_ {
+                    title: "Ask before pasting"
+                    subtitle: "“If it runs” asks when a line break in the text would run it straight away. fish, and newer bash and zsh, "
+                              + "put pasted lines at the prompt instead, so there it stays quiet. "
+                              + "“Always” asks for anything with several lines or sudo."
+                    Segmented {
+                        options: [{ label: "If it runs", value: "run" }, { label: "Always", value: "always" }, { label: "Never", value: "off" }]
+                        value: Prefs.pasteWarning
+                        onPicked: (v) => Prefs.pasteWarning = v
+                    }
+                }
+                Row_ {
+                    title: "Editor for errors"
+                    subtitle: "Ctrl+click a place like main.cpp:42 to open that line. Empty means the first known editor installed. "
+                              + "For others, say where things go: myeditor --line {line} {file}"
+                    Rectangle {
+                        width: 220; height: 40
+                        radius: editorField.activeFocus ? 12 : 20
+                        color: Theme.base
+                        border.width: editorField.activeFocus ? 2 : 0
+                        border.color: Theme.blue
+                        Behavior on radius { NumberAnimation { duration: Theme.fast } }
+                        TextInput {
+                            id: editorField
+                            anchors { left: parent.left; right: parent.right; leftMargin: 16; rightMargin: 16; verticalCenter: parent.verticalCenter }
+                            text: Prefs.editorCommand
+                            color: Theme.text
+                            clip: true
+                            selectionColor: Theme.selection
+                            font { family: Prefs.termFontName; pixelSize: 14 }
+                            onEditingFinished: Prefs.editorCommand = text.trim()
+                            Text {
+                                visible: editorField.text.length === 0
+                                text: Config.defaultEditor() || "none found"
+                                color: Theme.muted
+                                font: editorField.font
+                            }
+                        }
+                    }
+                }
+                Row_ {
                     title: "Hide the tab bar with one tab"
                     subtitle: "It comes back when you open a second tab. Settings stay in the right-click menu."
                     Switch { checked: Prefs.hideTabBar; onToggled: Prefs.hideTabBar = !Prefs.hideTabBar }

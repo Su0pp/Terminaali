@@ -105,6 +105,18 @@ class TerminalView : public QQuickPaintedItem
     Q_PROPERTY(bool escapeHides MEMBER m_escapeHides NOTIFY escapeHidesChanged) // the quick terminal
     Q_PROPERTY(int searchCount READ searchCount NOTIFY searchChanged)
     Q_PROPERTY(int searchIndex READ searchIndex NOTIFY searchChanged)
+    Q_PROPERTY(bool searchValid READ searchValid NOTIFY searchChanged)      // false: a broken regular expression
+    Q_PROPERTY(bool searchCut READ searchCut NOTIFY searchChanged)          // took too long, so not all were found
+    Q_PROPERTY(QVariantList searchMarks READ searchMarks NOTIFY searchChanged) // where the matches are, 0 to 1
+    Q_PROPERTY(qreal searchMark READ searchMark NOTIFY searchChanged)       // ...and the current one, or -1
+
+    // Pasting: "run" asks when the shell would run it straight away, "always" for anything
+    // with several lines or sudo, "off" never does
+    Q_PROPERTY(QString pasteWarning MEMBER m_pasteWarning NOTIFY pasteWarningChanged)
+    Q_PROPERTY(bool dropHover READ dropHover NOTIFY dropHoverChanged) // something is being dragged over it
+    Q_PROPERTY(bool acceptDrops MEMBER m_acceptDrops NOTIFY dropHoverChanged)
+    // What opens files at a line (see opener.h); empty = the first known editor installed
+    Q_PROPERTY(QString editorCommand MEMBER m_editorCommand NOTIFY editorCommandChanged)
 
 public:
     explicit TerminalView(QQuickItem *parent = nullptr);
@@ -155,10 +167,16 @@ public:
     QVariantMap stickyCommand() const { return m_sticky; }
     // Where the shell integration scripts are (written at start-up by main)
     static void setShellIntegrationDir(const QString &dir) { s_integrationDir = dir; }
+    bool searchValid() const { return m_searchValid; }
+    bool searchCut() const { return m_searchCut; }
+    QVariantList searchMarks() const { return m_searchMarks; }
+    qreal searchMark() const;
+    bool dropHover() const { return m_dropHover; }
     int searchIndex() const { return m_current >= 0 ? m_current + 1 : 0; }
 
     Q_INVOKABLE void paste();
     Q_INVOKABLE void pasteSelection(); // middle-click: the primary selection
+    Q_INVOKABLE void sendPaste(const QString &text); // without asking
     Q_INVOKABLE void copy();
     Q_INVOKABLE void copyText(const QString &text);
     Q_INVOKABLE void selectAll();
@@ -195,7 +213,7 @@ public:
     // or an empty string
     Q_INVOKABLE QString enterCommand(const QString &text, bool run);
 
-    Q_INVOKABLE void search(const QString &text, bool caseSensitive);
+    Q_INVOKABLE void search(const QString &text, bool caseSensitive, bool regex);
     Q_INVOKABLE void searchStep(int direction); // +1 = older (up), -1 = newer (down)
     Q_INVOKABLE void clearSearch();
     Q_INVOKABLE void sendText(const QString &text);
@@ -222,6 +240,10 @@ signals:
     void activity(); // new output arrived
     void processInfoChanged();
     void searchChanged();
+    void pasteWarningChanged();
+    void pasteQuestion(const QString &text, bool runs, bool root); // sendPaste() it if the answer is yes
+    void dropHoverChanged();
+    void editorCommandChanged();
     void commandsChanged();
     void hintModeChanged();
     void hintUsed(const QString &message); // "Copied …", "Opening …"
@@ -249,6 +271,10 @@ protected:
     void mouseMoveEvent(QMouseEvent *event) override;
     void hoverMoveEvent(QHoverEvent *event) override;
     void hoverLeaveEvent(QHoverEvent *event) override;
+    void dragEnterEvent(QDragEnterEvent *event) override;
+    void dragMoveEvent(QDragMoveEvent *event) override;
+    void dragLeaveEvent(QDragLeaveEvent *event) override;
+    void dropEvent(QDropEvent *event) override;
     void mouseDoubleClickEvent(QMouseEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
     bool event(QEvent *e) override;
@@ -310,10 +336,18 @@ private:
     void copyTo(int mode);
     void setScrollPos(qreal pos);
     void stepScroll();
-    void updateLink(const QPointF &p);
+    void updateLink(const QPointF &p, bool ctrl = false);
     void snapToBottom();
     void refreshProcessInfo();
     void findMatches();
+    void searchOutdated();
+    void refreshSearch();
+    void searchDone();
+    // Pasting and dropping (terminalview_paste.cpp)
+    void pasteText(const QString &text);
+    void pasteBrackets(QByteArray &start, QByteArray &end);
+    bool pasteRuns();
+    void setDropHover(bool on);
     static int cbOsc(int command, VTermStringFragment frag, void *user);
     void handleOsc(int command, const QByteArray &data);
     void updateMarkers();
@@ -322,7 +356,7 @@ private:
     QString textRange(const Pos &start, const Pos &end) const;
     void findHints();
     void useHint(int index, bool copy);
-    QString resolvePath(const QString &text) const; // an existing file for a path on screen, or ""
+    QString resolvePath(const QString &text) const; // an existing file for a path on screen (with its line), or ""
     void revealMatch();
 
     void startIfReady();
@@ -426,6 +460,12 @@ private:
         QString url;
         Pos start, end;
     } m_link;
+    bool m_ctrlHeld = false;
+    bool m_hovered = false; // the mouse is over the terminal
+    QString m_editorCommand;
+    QString m_pasteWarning = QStringLiteral("run");
+    bool m_dropHover = false;
+    bool m_acceptDrops = true;
     QColor m_linkColor{0x7a, 0xa2, 0xf7};
     qreal m_defaultFontSize = 11.5;
     int m_userCursorStyle = 0;
@@ -506,12 +546,16 @@ private:
     // Search
     struct Match
     {
-        Pos start;
-        int length = 0;
+        Pos start, end;
     };
     QString m_searchText;
     bool m_searchCase = false;
+    bool m_searchRegex = false;
+    bool m_searchValid = true;
+    bool m_searchCut = false;
     bool m_searchStale = false;
+    QTimer m_searchTimer; // finds again after new output
+    QVariantList m_searchMarks;
     std::vector<Match> m_matches; // oldest first
     int m_current = -1;
     QColor m_matchColor{0xe0, 0xaf, 0x68, 90};

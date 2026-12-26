@@ -12,7 +12,7 @@ Rectangle {
         open = true
         field.forceActiveFocus()
         field.selectAll()
-        if (field.text.length > 0) term.search(field.text, caseButton.checked)
+        if (field.text.length > 0) term.search(field.text, caseButton.checked, regexButton.checked)
     }
     function hide() {
         if (!open) return
@@ -21,7 +21,7 @@ Rectangle {
         closed()
     }
 
-    width: 372
+    width: 404
     height: 46
     radius: Theme.radiusFull
     color: Theme.surface
@@ -68,7 +68,7 @@ Rectangle {
         id: debounce
         interval: 120
         onTriggered: {
-            if (field.text.length > 0) bar.term.search(field.text, caseButton.checked)
+            if (field.text.length > 0) bar.term.search(field.text, caseButton.checked, regexButton.checked)
             else bar.term.clearSearch()
         }
     }
@@ -76,8 +76,9 @@ Rectangle {
     Text {
         id: count
         anchors { right: caseButton.left; rightMargin: 6; verticalCenter: parent.verticalCenter }
-        text: field.text.length === 0 ? "" : bar.term.searchCount === 0 ? "No matches"
-              : bar.term.searchIndex + " / " + bar.term.searchCount
+        text: field.text.length === 0 ? "" : !bar.term.searchValid ? "Not a valid regex"
+              : bar.term.searchCount === 0 ? "No matches"
+              : bar.term.searchIndex + " / " + bar.term.searchCount + (bar.term.searchCut ? "+" : "")
         color: field.text.length > 0 && bar.term.searchCount === 0 ? Theme.red : Theme.muted
         font { family: Theme.uiFont; pixelSize: 12 }
     }
@@ -110,6 +111,12 @@ Rectangle {
     RoundButton {
         id: caseButton
         glyph: "Aa"
+        anchors { right: regexButton.left; rightMargin: 2; verticalCenter: parent.verticalCenter }
+        onClicked: { checked = !checked; debounce.restart(); field.forceActiveFocus() }
+    }
+    RoundButton {
+        id: regexButton
+        glyph: ".*"
         anchors { right: upButton.left; rightMargin: 2; verticalCenter: parent.verticalCenter }
         onClicked: { checked = !checked; debounce.restart(); field.forceActiveFocus() }
     }

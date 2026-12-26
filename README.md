@@ -49,9 +49,14 @@ selection, and Powerline and block characters that line up exactly.
 - Lines rewrap when the window is resized
 - Select by dragging, double-click for words, triple-click for lines; wrapped lines copy as one line
 - Middle-click pastes the selection, here and in other apps
-- Search the scrollback with match highlighting and a match count
+- Search the scrollback, also with regular expressions and across wrapped lines, with the
+  matches highlighted, counted and marked on the scrollbar
 - Links are underlined on hover and open with Ctrl+click, including the real hyperlinks
   programs print (OSC 8), such as `ls --hyperlink` or compiler messages
+- Ctrl+click a file name to open it. A place in a file, like `main.cpp:42:7` in a
+  compiler's error, opens in your editor at that line
+- Drop files on a pane to paste their paths, quoted for the shell
+- Asks before pasting something the shell would run straight away
 - Hint mode puts a letter on every link, file path and git hash on screen: type it to
   open, or Shift and the letter to copy
 
@@ -189,7 +194,7 @@ turned off in the settings.
 |---|---|
 | Ctrl+Shift+C / Ctrl+Shift+V | Copy / paste (Shift+Insert pastes too) |
 | Ctrl+Shift+A | Select all |
-| Ctrl+Shift+F | Search the scrollback (Enter: older match, Shift+Enter: newer, Esc: close) |
+| Ctrl+Shift+F | Search the scrollback (Enter: older match, Shift+Enter: newer, Esc: close; `.*` for regular expressions) |
 | Ctrl+Shift+H | Hint mode: type a label to open that link or file, Shift+label to copy, Esc to cancel |
 | Ctrl+= / Ctrl+- / Ctrl+0 | Bigger / smaller / normal text (or Ctrl+wheel) |
 | Shift+PageUp / Shift+PageDown | Scroll back / forward a page |
@@ -203,7 +208,8 @@ turned off in the settings.
 |---|---|
 | Drag, double-click, triple-click | Select characters, words, lines; Shift+click extends |
 | Middle-click | Paste the selection |
-| Ctrl+click | Open a link |
+| Ctrl+click | Open a link or a file, at the line if one is named |
+| Drop files or text on a pane | Paste the paths or the text |
 | Click the mark beside a command | Select its output (with shell integration) |
 | Right-click | Menu |
 | Shift + any of the above | Select text in programs that use the mouse (htop, vim) |
@@ -259,7 +265,7 @@ are saved in `~/.config/terminaali/terminaali.conf`.
 | Text | Font, size, line height |
 | Cursor | Block, bar or underline; blinking (programs like vim can still change it) |
 | Scrolling | Scrollback length, wheel speed |
-| Shell, tabs and windows | Shell command (empty means your login shell; arguments allowed, like `fish -l`); shell integration; hide the tab bar with one tab; one process for all windows; whether new tabs start in the current folder or at home |
+| Shell, tabs and windows | Shell command (empty means your login shell; arguments allowed, like `fish -l`); shell integration; when to ask before pasting; the editor for errors; hide the tab bar with one tab; one process for all windows; whether new tabs start in the current folder or at home |
 | Startup | Bring back last time's windows, tabs and panes; with what was in each pane |
 | Quick terminal | Height; hide when you click elsewhere |
 | Alerts | Ask before closing running programs; notify when long commands finish, and after how long; flash on bell |
@@ -289,6 +295,27 @@ starts, and only act inside Terminaali. The setting turns off the automatic setu
 The command history belongs to its pane and is kept in memory only, up to 500 commands.
 Clearing the screen doesn't empty it, closing the pane does. A command with a space in front
 is left out, like in most shells' own history.
+
+### Opening errors in your editor
+
+Hover over a place in a file that a program printed, and Ctrl+click it (or pick it in hint
+mode) to open the file at that line. These are recognised: `main.cpp:42`, `main.cpp:42:7`,
+`main.cpp(42,7)` and Python's `File "main.py", line 42`. The file has to exist, seen from
+the folder the shell is in. Without a line number, files open in their usual app.
+
+Terminaali uses the first of these it finds: Editori, VS Code, VSCodium, Cursor, Zed,
+Sublime Text, Kate, KWrite, gedit, Geany, and then `$VISUAL` or `$EDITOR`. To choose
+yourself, go to **Settings → Shell, tabs and windows → Editor for errors**. The name is
+enough for those and for Neovim, Vim, Helix, micro and nano, which open in a new window. For
+any other editor, write the command with `{file}`, `{line}` and `{column}` in it.
+
+### Pasting
+
+When text with a line break would run as soon as it's pasted, Terminaali shows it and asks
+first. fish, and newer versions of bash and zsh, put pasted lines at the prompt instead of
+running them, so there it doesn't ask. The setting can also ask for anything with several
+lines or `sudo`, or never. Control characters in pasted text are always left out, as they
+could be used to make a shell run it anyway.
 
 ### Quick terminal
 
@@ -401,8 +428,10 @@ src/
   terminalview.*     the terminal: libvterm, drawing, keyboard and mouse, scrollback, search
   terminalview_images.cpp  pictures on the grid: kitty graphics and sixel commands, placing, drawing
   terminalview_reflow.cpp  resizing: rewrapping lines on the screen and in the scrollback
+  terminalview_paste.cpp   pasting, dropping files, and when to ask first
   terminalview_programs.cpp  what programs ask for: keyboard protocol, clipboard, colours
   shortcuts.*        every keyboard shortcut, its default keys and the ones you picked
+  opener.*           opening files in an editor at a line
   keyencoder.*       the kitty keyboard protocol's codes
   graphics.*         decoding sixel and kitty graphics data
   ptyprocess.*       starts the shell on a pseudo-terminal and moves bytes in and out

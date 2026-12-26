@@ -30,6 +30,8 @@ QtObject {
     property bool programsCopy: Config.value("programsCopy", true) // OSC 52: set the clipboard
     property bool programsPaste: Config.value("programsPaste", false) // OSC 52: read it
     property bool inlineImages: Config.value("inlineImages", true) // kitty graphics and sixel
+    property string editorCommand: Config.value("editorCommand", "")       // "" = the first one installed
+    property string pasteWarning: Config.value("pasteWarning", "run")      // "run" | "always" | "off"
     // Startup
     property bool restoreSession: Config.value("restoreSession", true)     // bring back last time's windows
     property bool restoreContent: Config.value("restoreContent", true)     // ...with what was in each pane
@@ -68,6 +70,8 @@ QtObject {
     onProgramsCopyChanged: Config.setValue("programsCopy", programsCopy)
     onProgramsPasteChanged: Config.setValue("programsPaste", programsPaste)
     onInlineImagesChanged: Config.setValue("inlineImages", inlineImages)
+    onEditorCommandChanged: Config.setValue("editorCommand", editorCommand)
+    onPasteWarningChanged: Config.setValue("pasteWarning", pasteWarning)
     onRestoreSessionChanged: Config.setValue("restoreSession", restoreSession)
     onRestoreContentChanged: Config.setValue("restoreContent", restoreContent)
     onQuickHeightChanged: Config.setValue("quickHeight", quickHeight)
@@ -107,6 +111,7 @@ QtObject {
         scrollback = 10000; wheelLines = 5
         shell = ""; newTabDir = "current"; hideTabBar = false; singleInstance = true; shellIntegration = true
         inlineImages = true; stickyCommand = true; programsCopy = true; programsPaste = false
+        editorCommand = ""; pasteWarning = "run"
         restoreSession = true; restoreContent = true
         quickHeight = 0.4; quickHideOnBlur = true; quickEscapeHides = true
         confirmClose = true; notifyDone = true; notifyAfter = 10; bellFlash = true
