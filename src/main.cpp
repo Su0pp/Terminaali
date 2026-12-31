@@ -25,6 +25,8 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <algorithm>
+
 // --help and --version answer without opening a window, so they also work over SSH
 static bool onlyAskingForInfo(int argc, char *argv[])
 {
@@ -172,6 +174,15 @@ int main(int argc, char *argv[])
         && qEnvironmentVariableIsEmpty("QT_QUICK_BACKEND"))
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
 
+    // Where the build says parts of Qt are; the first folder named ends up first
+    auto folders = [](const char *list) {
+        QStringList l = QString::fromUtf8(list).split(QLatin1Char(':'), Qt::SkipEmptyParts);
+        std::reverse(l.begin(), l.end()); // each one added goes in front of the others
+        return l;
+    };
+    for (const QString &folder : folders(TERMINAALI_QT_PLUGINS))
+        QCoreApplication::addLibraryPath(folder);
+
     QGuiApplication app(argc, argv);
     // App.qml decides when to quit: the quick terminal keeps Terminaali running while
     // hidden, even with no other windows open
@@ -216,6 +227,8 @@ int main(int argc, char *argv[])
 
     QQmlApplicationEngine engine;
     // Interface files live inside the binary; make sure Qt looks there once installed.
+    for (const QString &folder : folders(TERMINAALI_QML_MODULES))
+        engine.addImportPath(folder);
     engine.addImportPath(QStringLiteral("qrc:/"));
     engine.setInitialProperties({
         {QStringLiteral("startProgram"), request.command.value(0)},

@@ -123,6 +123,7 @@ QtObject {
     // The shell setting as program + arguments ("" = the login shell)
     function shellCommand() {
         const parts = shell.trim().split(/\s+/).filter(p => p.length > 0)
-        return { program: parts.length > 0 ? parts[0] : "", args: parts.slice(1) }
+        const program = parts.length > 0 ? Config.findShell(parts[0]) : ""
+        return { program: program, args: program.length > 0 ? parts.slice(1) : [] } // "" = your login shell
     }
 }

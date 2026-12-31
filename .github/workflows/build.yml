@@ -56,3 +56,18 @@ jobs:
         run: cmake --install build --prefix "$PWD/stage"
       - name: Check that it works
         run: sh tools/check.sh stage/bin/terminaali
+
+  nix:
+    name: NixOS
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+      - name: Check the flake
+        run: nix flake check --print-build-logs
+      - name: Build the package
+        run: nix build --print-build-logs
+      # Without a wrapper it has to find all of Qt by itself
+      - name: Check that it works
+        run: sh tools/check.sh result/bin/terminaali

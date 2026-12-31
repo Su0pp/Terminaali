@@ -140,6 +140,8 @@ sudo apt install build-essential cmake pkg-config qt6-base-dev qt6-declarative-d
   qml6-module-qtquick-shapes qml6-module-qtquick-window qml6-module-qtqml-workerscript
 ```
 
+On NixOS, see [NixOS](#nixos) instead: the flake brings all of it.
+
 ## Building
 
 ```sh
@@ -167,6 +169,50 @@ This installs to `/usr/local` (add `-DCMAKE_INSTALL_PREFIX=/usr` when configurin
 If your app launcher doesn't show the icon straight away, refresh its icon cache:
 `sudo gtk-update-icon-cache -f /usr/local/share/icons/hicolor`. To uninstall, delete those
 three files.
+
+### NixOS
+
+The flake has the package. In the `flake.nix` of your system:
+
+```nix
+{
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    terminaali.url = "github:Su0pp/Terminaali";
+    terminaali.inputs.nixpkgs.follows = "nixpkgs";
+  };
+
+  outputs = { nixpkgs, terminaali, ... }: {
+    nixosConfigurations.my-computer = nixpkgs.lib.nixosSystem {
+      modules = [
+        ./configuration.nix
+        ({ pkgs, ... }: {
+          environment.systemPackages = [
+            terminaali.packages.${pkgs.stdenv.hostPlatform.system}.default
+            pkgs.xdg-utils # opens links and files
+          ];
+          fonts.packages = [ pkgs.nerd-fonts.jetbrains-mono ]; # the default font
+        })
+      ];
+    };
+  };
+}
+```
+
+After `sudo nixos-rebuild switch` it's in your app launcher. `nix flake update terminaali` and
+another rebuild bring a newer version. To try it first without installing:
+
+```sh
+nix run github:Su0pp/Terminaali
+```
+
+To work on the code, `nix develop` in a clone gives a shell with everything needed for the
+commands under [Building](#building). Start `./build/terminaali` from that shell too, as it's
+what tells it where Qt's parts are. `nix build` makes the package itself, in `result`.
+
+fish needs no setup here either. For bash and zsh, the line under
+[Shell integration](#shell-integration) can go in `programs.bash.interactiveShellInit` or
+`programs.zsh.interactiveShellInit`.
 
 ## Usage
 
@@ -486,11 +532,13 @@ qml/
 data/
   terminaali.svg     icon
   shell-integration/ scripts for fish, bash and zsh
+nix/
+  package.nix        the package for Nix, used by flake.nix
 tools/
   check.sh           runs Terminaali without a screen and checks that it works
 ```
 
-Every push and pull request is built on Arch Linux, Fedora and Ubuntu, and then checked with
+Every push and pull request is built on Arch Linux, Fedora, Ubuntu and with Nix, and then checked with
 `tools/check.sh`. To run the same check on your own build: `sh tools/check.sh build/terminaali`.
 
 ## Credits

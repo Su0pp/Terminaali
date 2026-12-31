@@ -26,6 +26,7 @@ public:
     Q_INVOKABLE void reset();
     // Installed fonts where every character is the same width
     Q_INVOKABLE QStringList monospaceFamilies() const;
+    Q_INVOKABLE QString findShell(const QString &program) const; // where it is now, or "" if it's gone
     Q_INVOKABLE QString userShell() const;
     Q_INVOKABLE QString defaultEditor() const; // what opens files at a line when none was chosen
     // Give freed memory back to the system

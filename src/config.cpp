@@ -9,6 +9,7 @@
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QSaveFile>
+#include <QStandardPaths>
 
 #ifdef __GLIBC__
 #include <malloc.h>
@@ -116,6 +117,13 @@ bool Config::dirExists(const QString &path) const
 }
 
 QString Config::userShell() const { return Pty::userShell(); }
+// Settings may come from another system: /usr/bin/fish is somewhere else on NixOS
+QString Config::findShell(const QString &program) const
+{
+    const QString found = QStandardPaths::findExecutable(program);
+    return found.isEmpty() ? QStandardPaths::findExecutable(QFileInfo(program).fileName()) : found;
+}
+
 QString Config::qtVersion() const { return QString::fromLatin1(qVersion()); }
 QString Config::version() const { return QCoreApplication::applicationVersion(); }
 

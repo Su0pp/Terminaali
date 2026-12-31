@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(terminaali VERSION 0.17.0 LANGUAGES CXX)
+project(terminaali VERSION 0.17.1 LANGUAGES CXX)
 
 # Without a build type there's no optimization at all, and output is drawn several times slower
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
@@ -70,6 +70,13 @@ qt_add_resources(terminaali "terminaali_shell" PREFIX "/" FILES
     data/shell-integration/terminaali.bash
     data/shell-integration/terminaali.zsh)
 target_compile_definitions(terminaali PRIVATE PROJECT_VERSION_STRING="${PROJECT_VERSION}")
+
+# For systems that keep the parts of Qt in separate places, such as NixOS (see nix/package.nix).
+# Setting QT_PLUGIN_PATH and the like instead would reach every program run in the terminal.
+set(TERMINAALI_QT_PLUGINS "" CACHE STRING "More folders to load Qt plugins from, with : between them")
+set(TERMINAALI_QML_MODULES "" CACHE STRING "More folders to load QML modules from, with : between them")
+target_compile_definitions(terminaali PRIVATE TERMINAALI_QT_PLUGINS="${TERMINAALI_QT_PLUGINS}"
+                                              TERMINAALI_QML_MODULES="${TERMINAALI_QML_MODULES}")
 
 if(LayerShellQt_FOUND)
     target_link_libraries(terminaali PRIVATE LayerShellQt::Interface)

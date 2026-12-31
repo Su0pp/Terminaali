@@ -531,6 +531,18 @@ QString TerminalView::liveDirectory()
     return m_cwd;
 }
 
+// Nix starts many programs through a script that sets them up, and calls the real one
+// .name-wrapped (cut to 15 letters where the kernel says it): .nvim-wrapped is nvim
+static QString unwrappedName(const QString &name)
+{
+    static const QRegularExpression re(QStringLiteral("^\\.(.+?)(?:-w(?:r(?:a(?:p(?:p(?:ed?)?)?)?)?)?_*)?$"));
+    const auto m = re.match(name);
+    // Only what Nix made: other names may start with a dot too
+    if (!m.hasMatch() || (!name.contains(QLatin1String("-wrapped")) && name.size() != 15))
+        return name;
+    return m.captured(1);
+}
+
 void TerminalView::refreshProcessInfo()
 {
     if (!m_pty || !m_pty->isRunning())
@@ -542,6 +554,8 @@ void TerminalView::refreshProcessInfo()
         QFile comm(QStringLiteral("/proc/%1/comm").arg(fg));
         if (comm.open(QIODevice::ReadOnly))
             name = QString::fromLocal8Bit(comm.readAll()).trimmed();
+        if (name.startsWith(QLatin1Char('.')))
+            name = unwrappedName(name);
     }
     // The shell's own folder follows every cd
     const QString dir = QFileInfo(QStringLiteral("/proc/%1/cwd").arg(shell)).symLinkTarget();
@@ -1453,7 +1467,15 @@ QString TerminalView::runningCommand()
     QByteArray line = file.readAll();
     if (line.endsWith('\0'))
         line.chop(1);
-    for (const QByteArray &word : line.split('\0'))
+    QList<QByteArray> parts = line.split('\0');
+    // Programs in the Nix store by name: the place they're in goes away with the next update.
+    // Scripts there have their interpreter in front, which isn't what was typed.
+    static const QByteArray store = "/nix/store/";
+    if (parts.size() > 1 && parts[0].startsWith(store) && parts[1].startsWith(store) && parts[1].contains("/bin/"))
+        parts.removeFirst();
+    if (parts[0].startsWith(store))
+        parts[0] = unwrappedName(QFileInfo(QString::fromLocal8Bit(parts[0])).fileName()).toLocal8Bit();
+    for (const QByteArray &word : parts)
         words << shellQuoted(QString::fromLocal8Bit(word));
     return words.join(QLatin1Char(' '));
 }
